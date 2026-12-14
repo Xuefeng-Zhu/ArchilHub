@@ -148,6 +148,23 @@ export async function commitStorage(repo, files, message) {
   }
 }
 
+export async function generateWeights(repo) {
+  if (repo.backend !== "disk" || repo.type !== "model" || repo.branch || repo.head) {
+    throw fail("Generate benchmark weights on a fresh disk model only.");
+  }
+  const path = "model-00001-of-00001.safetensors";
+  const oid = (await diskExec(repo, `set -eu
+mkdir -p files
+trap 'rm -f ${path}' EXIT
+head -c 2G /dev/urandom > ${path}
+test "$(stat -c %s ${path})" = 2147483648
+oid=$(${gitDir} -c core.compression=0 hash-object -w ${path})
+mv ${path} "files/$oid"
+printf '%s' "$oid"`)).trim();
+  if (!/^[a-f0-9]{40}$/.test(oid)) throw fail("Invalid benchmark blob.", 502);
+  return commitDisk(repo, [{ path, oid, mode: "100644" }], "Generate 2 GiB of random benchmark data");
+}
+
 async function commitDisk(repo, changes, message, prepare = "") {
   const manifest = Buffer.from(JSON.stringify(changes)).toString("base64");
   const command = `set -eu

@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   archil, cloneStorage, commitStorage, createStorage, downloadStorage, elapsed, fail,
-  forkStorage, logStorage, pushStorage, quote, readStorage, treeStorage, withBundle,
+  forkStorage, generateWeights, logStorage, pushStorage, quote, readStorage, treeStorage, withBundle,
 } from "./archil-storage.js";
 import { datasetPage, parseDataset } from "./dataset.js";
 
@@ -98,6 +98,14 @@ export function createRepo(type, input, meta = {}, { existingDiskId } = {}) {
     };
     current.repos[name] = repo;
     return repo;
+  });
+}
+
+export function seedWeights(input) {
+  return change(async current => {
+    const repo = lookup(input, current);
+    repo.head = (await generateWeights(repo)).commit;
+    repo.updatedAt = now();
   });
 }
 
