@@ -95,10 +95,33 @@ function Card({ repo }) {
   </a>;
 }
 
+const featured = ["hf-signal-mini", "hf-diamonds", "hf-mood-meter"];
+const visible = repo => !/^hf-public-|test/i.test(repo.name);
+
+function Family({ repo, childrenByName }) {
+  const forks = childrenByName.get(repo.name) || [];
+  return <div className="family">
+    <Card repo={repo} />
+    {forks.length ? <details><summary>{forks.length} {forks.length === 1 ? "fork" : "forks"}</summary>
+      {forks.map(child => <Family key={child.name} repo={child} childrenByName={childrenByName} />)}
+    </details> : <small>0 forks</small>}
+  </div>;
+}
+
 function Catalog({ type, query }) {
   const { data: repos, error } = useResource("/api/repos");
   const matches = (repo) => [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
-  const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && matches(repo));
+  const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && matches(repo) && (query || visible(repo)));
+  const names = new Set(filtered.map(repo => repo.name));
+  const childrenByName = new Map();
+  const roots = filtered.filter(repo => {
+    if (!names.has(repo.forkedFrom)) return true;
+    if (!childrenByName.has(repo.forkedFrom)) childrenByName.set(repo.forkedFrom, []);
+    childrenByName.get(repo.forkedFrom).push(repo);
+    return false;
+  });
+  const rank = repo => featured.includes(repo.name) ? featured.indexOf(repo.name) : featured.length;
+  roots.sort((a, b) => rank(a) - rank(b));
   const latestFork = (repos || []).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
   return <main className="wrap">
     <section className="hero">
@@ -117,7 +140,7 @@ function Catalog({ type, query }) {
         ))}
       </div>
       {error ? <Notice error>{error}</Notice> : !repos ? <Notice>Loading repositories…</Notice>
-        : filtered.length ? <div className="grid-cards">{filtered.map((repo) => <Card key={repo.name} repo={repo} />)}</div>
+        : filtered.length ? <div className="grid-cards">{roots.map(repo => <Family key={repo.name} repo={repo} childrenByName={childrenByName} />)}</div>
         : <Notice>{query ? "No repositories match your search." : "No repositories in this category yet."}</Notice>}
     </section>
   </main>;
