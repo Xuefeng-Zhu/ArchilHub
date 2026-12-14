@@ -384,7 +384,7 @@ function Comparison({ repo, toast }) {
       <TreeEvidence name={repo.name} refresh={revision} report={setChild} />
     </div>
     {parent?.model?.oid && child?.model && <strong>{parent.model.oid === child.model.oid ? "Matching weight blob IDs" : "Weight blob IDs differ"}</strong>}
-    {child && !child.note && <form className="fork-form" onSubmit={add}>
+    {child && !child.note && (!repo.publicDemo || repo.expiresAt) && <form className="fork-form" onSubmit={add}>
       <input name="note" aria-label="Experiment note" required pattern=".*\S.*" maxLength={500} placeholder="What will you try on this fork?" />
       <button className="button primary" disabled={busy}>Add experiment note</button>
     </form>}

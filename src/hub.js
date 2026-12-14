@@ -89,7 +89,7 @@ export function listRepos({ type, query = "" } = {}) {
   }).filter((repo) =>
     (!type || repo.type === type) &&
     [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(search)))
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    .sort((left, right) => (right.updatedAt || "").localeCompare(left.updatedAt || ""));
 }
 
 export const getRepo = lookup;
