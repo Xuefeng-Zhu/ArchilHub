@@ -230,19 +230,34 @@ export async function viewDataset(name, { file, page = 1, limit = 25, query = ""
   return datasetPage(datasetCache.get(key), { file: entry.path, page, limit, query });
 }
 
-export async function sandboxCapacity() {
-  const sandboxes = (await archil.sandboxes.list()).filter((sandbox) => sandbox.status !== "deleted");
-  return { total: sandboxes.length, active: sandboxes.filter((sandbox) => !inactive.has(sandbox.status)).length };
+function limit(key, fallback) {
+  const value = Number(process.env[key] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 0) throw fail(`Invalid ${key}.`);
+  return value;
 }
 
-async function capacity(current, allowSecond, duplicating = false) {
-  const owned = Object.values(current.spaces).filter((space) => space.sandboxId || space.reserved);
-  if (owned.length >= (allowSecond ? 2 : 1)) {
-    throw fail("ArchilHub already owns a sandbox. Stop it first or explicitly allow a second for duplication.", 409);
+export async function sandboxCapacity(current = state()) {
+  if (!current.owner) throw fail("Missing ArchilHub owner.", 409);
+  const sandboxes = (await archil.sandboxes.list()).filter(s => s.status !== "deleted");
+  const names = new Set(Object.values(current.spaces).filter(s => s.sandboxId || s.reserved).map(s => s.sandboxName));
+  for (const sandbox of sandboxes) {
+    if (sandbox.labels?.archilhub === current.owner) names.add(sandbox.name);
   }
-  const { total, active } = await sandboxCapacity();
-  if (active >= 5 || ((duplicating || owned.length) && total > 4)) {
-    throw fail(`Archil sandbox capacity is full (${active} active, ${total} total).`, 409);
+  const active = sandboxes.filter(s => !inactive.has(s.status)).length;
+  const cap = limit("ARCHILHUB_SANDBOX_CAP", 20);
+  const maxSpaces = limit("ARCHILHUB_MAX_SPACES", 4);
+  return { total: sandboxes.length, active, cap, owned: names.size, maxSpaces };
+}
+
+async function capacity(current) {
+  const { active, cap, owned, maxSpaces } = await sandboxCapacity(current);
+  if (active >= cap) throw fail(`Archil sandbox capacity is full (${active}/${cap} active).`, 409);
+  if (owned >= maxSpaces) throw fail(`ArchilHub Space limit reached (${owned}/${maxSpaces}).`, 409);
+}
+
+function verifyOwner(sandbox, space, current) {
+  if (!current.owner || sandbox.labels?.archilhub !== current.owner || sandbox.name !== space.sandboxName) {
+    throw fail("Sandbox ownership could not be verified.", 409);
   }
 }
 
@@ -253,9 +268,7 @@ async function findOwned(space, current) {
       ? await archil.sandboxes.get(space.sandboxId)
       : (await archil.sandboxes.list({ name: space.sandboxName, labels: { archilhub: current.owner } }))[0];
     if (!sandbox || sandbox.status === "deleted") return null;
-    if (sandbox.labels?.archilhub !== current.owner || sandbox.name !== space.sandboxName) {
-      throw fail("Sandbox ownership could not be verified.", 409);
-    }
+    verifyOwner(sandbox, space, current);
     return sandbox;
   } catch (error) {
     if (error.status === 404) return null;
@@ -287,12 +300,14 @@ function reserve(current, name, repo, extra = {}) {
 async function attachSandbox(current, space, start, create) {
   try {
     const sandbox = await create();
+    verifyOwner(sandbox, space, current);
     space.sandboxId = sandbox.id;
     delete space.reserved;
     save(current);
     for (let attempt = 0; sandbox.status === "pending" && attempt < 80; attempt++) {
       await delay(500);
       await sandbox.refresh();
+      verifyOwner(sandbox, space, current);
     }
     if (sandbox.status !== "running") throw fail(`Sandbox entered status ${sandbox.status}.`, 502);
     space.computeMs = elapsed(start);
@@ -327,13 +342,13 @@ async function ready(sandbox, space, start) {
   return space;
 }
 
-export function startSpace(input, { allowSecond = false } = {}) {
+export function startSpace(input) {
   return change(async (current) => {
     const repo = lookup(input, current);
     if (repo.type !== "space") throw fail("Choose a Space repository.");
     const existing = current.spaces[repo.name];
     if (existing?.sandboxId || existing?.reserved) throw fail("This Space already has a sandbox. Stop it before starting again.", 409);
-    await capacity(current, allowSecond);
+    await capacity(current);
     const space = reserve(current, repo.name, repo.name);
     const start = performance.now();
     const sb = await attachSandbox(current, space, start, () => archil.sandboxes.create({
@@ -363,15 +378,14 @@ export function startSpace(input, { allowSecond = false } = {}) {
   });
 }
 
-export function duplicateSpace(input, { allowSecond = false, name: requestedName } = {}) {
+export function duplicateSpace(input, { name: requestedName } = {}) {
   return change(async (current) => {
     const source = current.spaces[repoName(input)];
     const original = await findOwned(source, current);
     if (original?.status !== "running") throw fail("Start the Space before duplicating it.", 409);
-    if (!allowSecond) throw fail("Duplicating a running Space requires explicit permission to use a second sandbox.", 409);
     const name = repoName(requestedName || `${source.name.slice(0, 32)}-copy-${randomUUID().slice(0, 6)}`);
     if (current.spaces[name] || current.repos[name]) throw fail("That name is already in use.", 409);
-    await capacity(current, allowSecond, true);
+    await capacity(current);
     const space = reserve(current, name, source.repo, { duplicatedFrom: source.name });
     const start = performance.now();
     const fork = await attachSandbox(current, space, start, () => original.fork({

@@ -57,7 +57,8 @@ ahub space down mood-meter
 
 Names get an automatic `hf-` prefix. Upload accepts multiple files and directories. Use `ahub push my-copy ./checkout` for hosted Git. Use `ahub --help` for more options.
 
-Only start a sandbox when there is room. The project defaults to one. For a temporary duplicate while the original is running, first check `node scripts/probe.js`. With at most four total sandboxes, run `ahub space dup mood-meter mood-copy --allow-second`, inspect the live link and immediately run `ahub space down mood-copy`. The engine rechecks capacity. The server only enables duplication with `AHUB_ALLOW_SECOND=1`. Stop the copy in the UI after inspecting it. Down deletes the sandbox and retains the repo.
+Run `ahub space dup mood-meter mood-copy` or click **Duplicate this Space**. Use `ahub space down mood-copy` to delete the copy and retain the repo. The CLI and server check account activity (`ARCHILHUB_SANDBOX_CAP`, default 20) and owned Spaces (`ARCHILHUB_MAX_SPACES`, default 4). The legacy `--allow-second` flag is accepted and ignored. Operations require the saved sandbox name and matching ArchilHub owner label.
+
 
 ## Measurements
 

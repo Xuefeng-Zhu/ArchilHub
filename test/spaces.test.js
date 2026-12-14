@@ -13,7 +13,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   const repo = { type: "space", name: "hf-app", backend: "hosted" };
   await writeFile(join(dir, "state.json"), JSON.stringify({ owner: "test", repos: { "hf-app": repo }, spaces: {} }));
   const owned = new Map();
-  let others = 5;
+  let others = 20;
   let failHealth = false;
   function create({ name, labels }) {
     const sandbox = {
@@ -26,25 +26,33 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
     owned.set(name, sandbox);
     return sandbox;
   }
-  t.mock.method(archil.sandboxes, "list", async () => [...owned.values(), ...Array(others).fill({ status: "running" })]);
+  t.mock.method(archil.sandboxes, "list", async () => [...owned.values(), { status: "paused" }, { status: "stopped" }, ...Array(others).fill({ status: "running" })]);
   t.mock.method(archil.sandboxes, "get", async id => owned.get(id));
   t.mock.method(archil.sandboxes, "create", create);
   t.mock.method(archil.git.repos, "get", async () => ({}));
   t.mock.method(archil.git.tokens, "credentials", async () => ({ remoteUrl: "https://example.invalid", env: {} }));
   await assert.rejects(hub.startSpace("app"), /capacity/);
-  others = 4;
+  others = 19;
   const original = await hub.startSpace("app");
-  await assert.rejects(hub.duplicateSpace("app"), /explicit permission/);
-  await assert.rejects(hub.duplicateSpace("app", { allowSecond: true }), /capacity/);
-  others = 3;
-  const copy = await hub.duplicateSpace("app", { allowSecond: true });
-  assert.equal(owned.size, 2);
-  await assert.rejects(hub.duplicateSpace("app", { allowSecond: true }), /already owns/);
-  await hub.stopSpace(copy.name);
+  await assert.rejects(hub.duplicateSpace("app"), /capacity/);
+  others = 6;
+  process.env.ARCHILHUB_SANDBOX_CAP = "7";
+  await assert.rejects(hub.duplicateSpace("app"), /capacity/);
+  delete process.env.ARCHILHUB_SANDBOX_CAP;
+  const copy = await hub.duplicateSpace("app");
+  process.env.ARCHILHUB_MAX_SPACES = "2";
+  await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
+  delete process.env.ARCHILHUB_MAX_SPACES;
+  const third = await hub.duplicateSpace("app");
+  const fourth = await hub.duplicateSpace("app");
+  await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
+  for (const space of [copy, third, fourth]) await hub.stopSpace(space.name);
   failHealth = true;
   await assert.rejects(hub.duplicateSpace("app", { allowSecond: true }), /health check/);
   assert.equal(owned.size, 1);
   owned.get(original.sandboxId).labels.archilhub = "different";
+  await assert.rejects(hub.duplicateSpace("app"), /ownership/);
+  await assert.rejects(hub.spaceLogs("app"), /ownership/);
   await assert.rejects(hub.stopSpace("app"), /ownership/);
   assert.equal(owned.size, 1);
   owned.get(original.sandboxId).labels.archilhub = "test";

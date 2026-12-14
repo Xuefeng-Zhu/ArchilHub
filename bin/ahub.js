@@ -14,11 +14,13 @@ const help = `ArchilHub · models, datasets, and Spaces on Archil
   ahub clone <repo> [directory]
   ahub push <repo> [directory]
   ahub dataset head <repo> [file] [-n 10]
-  ahub space up <repo> [--allow-second]
-  ahub space dup <space> [newname] --allow-second
+  ahub space up <repo>
+  ahub space dup <space> [newname]
   ahub space down <space>
   ahub space status <space>
-  ahub space logs <space>`;
+  ahub space logs <space>
+
+Limits: ARCHILHUB_SANDBOX_CAP (20 active), ARCHILHUB_MAX_SPACES (4 owned).`;
 
 const duration = (ms) => `${ms} ms (${(ms / 1000).toFixed(2)} s)`;
 const size = (bytes) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(2)} MiB` :
@@ -50,7 +52,6 @@ async function main() {
       message: { type: "string", short: "m" }, "allow-second": { type: "boolean" },
     },
   });
-  const allowSecond = values["allow-second"] || process.env.AHUB_ALLOW_SECOND === "1";
   if (values.help || !command) return console.log(help);
   switch (command) {
     case "repo": {
@@ -110,11 +111,11 @@ async function main() {
       if (newName && operation !== "dup") throw new Error("Only space dup accepts a new name.");
       switch (operation) {
         case "up": {
-          const space = await hub.startSpace(name, { allowSecond });
+          const space = await hub.startSpace(name);
           return console.log(`${space.name} live in ${duration(space.readyMs)} · ${space.url}`);
         }
         case "dup": {
-          const space = await hub.duplicateSpace(name, { allowSecond, name: newName });
+          const space = await hub.duplicateSpace(name, { name: newName });
           return console.log(`Duplicated ${name} → ${space.name} in ${duration(space.computeMs)} · live in ${duration(space.readyMs)} · ${space.url}`);
         }
         case "down": {

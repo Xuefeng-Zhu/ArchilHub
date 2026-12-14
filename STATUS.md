@@ -12,7 +12,7 @@
 * A separate Signal Mini fork took 261 ms. Its signed download matched the upstream SHA-256 for all 267,832,558 bytes. The original head and tree stayed unchanged. Forking that fork took 625 ms including mounting the source branch. Writing different contents at the same path on parent and child produced distinct signed downloads. Repeated verification passed.
 * Migrated hf-signal-lab and hf-signal-1797273031 with their original heads intact. Repeating migration skipped both. The experiment note remained readable.
 * The CLI forked Diamonds in 251 ms, read the first row from the fork and cloned its bundle at the expected commit. The API checked 53,940 rows, 21,551 Ideal matches and a maximum price of 18,823. The second verification run fetched page two in 1,280 ms.
-* The production web build passed and the server served the app. The serverless Mood Meter preview returned a negative score for “bad awful”. Simulated tests passed for Space capacity, opt-in, ownership and cleanup. No live sandbox was created or modified.
+* The production web build passed and the server served the app. The serverless Mood Meter preview returned a negative score for “bad awful”. Simulated tests passed for Space capacity, duplication, ownership and cleanup. No live sandbox was created or modified.
 
 ## Reproduce
 

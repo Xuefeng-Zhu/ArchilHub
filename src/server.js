@@ -11,7 +11,6 @@ const api = express.Router();
 const web = fileURLToPath(new URL("../web/dist/", import.meta.url));
 const port = Number(process.env.PORT || 4500);
 const host = process.env.AHUB_HOST || "127.0.0.1";
-const allowSecond = process.env.AHUB_ALLOW_SECOND === "1";
 const route = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res)).catch(next);
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -84,7 +83,7 @@ api.get("/spaces/:name/preview", route(async ({ params, query }, res) => {
 api.get("/spaces/:name/logs", route(async ({ params }, res) => res.json({ logs: await hub.spaceLogs(params.name) })));
 api.post("/spaces/:name/up", route(async ({ params }, res) => res.status(201).json(await hub.startSpace(params.name))));
 api.post("/spaces/:name/duplicate", route(async ({ params, body }, res) => {
-  res.status(201).json(await hub.duplicateSpace(params.name, { name: body?.name, allowSecond }));
+  res.status(201).json(await hub.duplicateSpace(params.name, { name: body?.name }));
 }));
 api.post("/spaces/:name/down", route(async ({ params }, res) => res.json(await hub.stopSpace(params.name))));
 api.use((_req, res) => res.status(404).json({ error: "API route not found." }));
