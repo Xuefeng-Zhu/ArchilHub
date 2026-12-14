@@ -216,6 +216,22 @@ export function forkRepo(input, newName) {
   });
 }
 
+async function snapshot(name) {
+  const repo = lookup(name);
+  repo.head ||= (await logStorage(repo))[0]?.oid;
+  return repo;
+}
+
+export async function card(name) {
+  const repo = await snapshot(name);
+  if (!repo.head) return "";
+  const entry = (await treeStorage(repo)).find(item => item.type === "blob" && /^readme[.]md$/i.test(item.name));
+  if (!entry) return "";
+  const limit = 256 * 1024;
+  if (entry.size > limit) throw fail("The card exceeds the 256 KiB preview limit.", 413);
+  return (await readStorage(repo, entry.path, limit)).toString("utf8");
+}
+
 const datasetFiles = /\.(?:csv|jsonl|ndjson)$/i;
 const datasetCache = new Map();
 const maxPreviewBytes = 16 * 1024 * 1024;
@@ -239,7 +255,8 @@ async function resolveDataset(repo, file) {
 }
 
 export async function viewDataset(name, { file, page = 1, limit = 25, query = "" } = {}) {
-  const repo = lookup(name);
+  const repo = await snapshot(name);
+  if (!repo.head) throw fail("No dataset committed.", 404);
   if (repo.type !== "dataset") throw fail("This repository has no dataset viewer.");
   page = Number(page);
   limit = Number(limit);
@@ -258,7 +275,7 @@ export async function viewDataset(name, { file, page = 1, limit = 25, query = ""
   if (entry.size > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
   const blob = JSON.stringify([entry.oid || key, posix.extname(entry.path)]);
   if (!datasetCache.has(blob)) {
-    const bytes = await readStorage(repo, entry.path);
+    const bytes = await readStorage(repo, entry.path, maxPreviewBytes);
     if (bytes.length > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
     if (datasetCache.size >= 2) datasetCache.delete(datasetCache.keys().next().value);
     datasetCache.set(blob, parseDataset(bytes, entry.path));

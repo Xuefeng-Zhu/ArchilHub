@@ -29,7 +29,7 @@ export async function query(command, ...options) {
 }
 
 export async function blob(repo, file) {
-  const spec = ref(repo.name) + ":" + file;
+  const spec = (repo.head || ref(repo.name)) + ":" + file;
   const type = await query("cat-file", "-t", spec).catch(() => null);
   if (type?.toString().trim() !== "blob") throw Object.assign(Error("File not found."), { status: 404 });
   const child = spawn("git", args("cat-file", "blob", spec), { env, stdio: ["ignore", "pipe", "ignore"] });

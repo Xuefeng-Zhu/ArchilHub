@@ -1,11 +1,18 @@
 import { fail } from "./archil-storage.js";
 
+function checkShape(rows, columns) {
+  if (rows > 200000 || columns > 128 || rows * columns > 2000000) {
+    throw fail("Preview supports 200,000 rows, 128 columns and 2 million cells.", 413);
+  }
+}
+
 function csv(text) {
   const rows = [];
   let row = [];
   let field = "";
   let quoted = false;
   for (let index = 0; index < text.length; index++) {
+    if (field.length > 65536) throw fail("CSV cell too large.", 413);
     const char = text[index];
     if (quoted && char === '"' && text[index + 1] === '"') {
       field += '"';
@@ -13,6 +20,7 @@ function csv(text) {
     } else if (char === '"' && (quoted || !field)) {
       quoted = !quoted;
     } else if (!quoted && (char === "," || char === "\n" || char === "\r")) {
+      checkShape(rows.length, Math.max(rows[0]?.length || 0, row.length + 1));
       row.push(field);
       field = "";
       if (char === ",") continue;
@@ -25,6 +33,7 @@ function csv(text) {
   }
   if (quoted) throw fail("CSV contains an unterminated quoted field.");
   if (row.length || field) rows.push([...row, field]);
+  checkShape(rows.length - 1, Math.max(rows[0]?.length || 0, rows.at(-1)?.length || 0));
   const columns = rows.shift() || [];
   if (new Set(columns).size !== columns.length) throw fail("CSV column names must be unique.");
   return {
@@ -37,18 +46,26 @@ function csv(text) {
 export function parseDataset(bytes, file) {
   const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
   if (/\.csv$/i.test(file)) return csv(text);
-  const rows = text.split(/\r?\n/).flatMap((line, index) => {
-    if (!line.trim()) return [];
+  const rows = [];
+  const columns = new Set();
+  let index = 0;
+  for (const [line] of text.matchAll(/[^\n]+|\n/g)) {
+    if (line === "\n") { index++; continue; }
+    if (!line.trim()) continue;
+    if (line.length > 65536) throw fail("JSONL row too large.", 413);
     let row;
     try {
       row = JSON.parse(line);
+      JSON.stringify(row);
     } catch {
-      throw fail(`Invalid JSON on line ${index + 1}.`);
+      throw fail(`Invalid or deeply nested JSON on line ${index + 1}.`);
     }
     if (!row || Array.isArray(row) || typeof row !== "object") throw fail(`Expected a JSON object on line ${index + 1}.`);
-    return [row];
-  });
-  return { rows, columns: [...new Set(rows.flatMap(Object.keys))] };
+    for (const key of Object.keys(row)) columns.add(key);
+    rows.push(row);
+    checkShape(rows.length, columns.size);
+  }
+  return { rows, columns: [...columns] };
 }
 
 function summarize({ rows, columns }, q) {

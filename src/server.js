@@ -54,12 +54,7 @@ api.get("/repos/:name", route(({ params }, res) => res.json({ ...hub.getRepo(par
 api.get("/repos/:name/tree", route(async ({ params, query }, res) => res.json(await hub.listTree(params.name, query.path))));
 api.get("/repos/:name/commits", route(async ({ params }, res) => res.json(await hub.listCommits(params.name))));
 api.get("/repos/:name/card", route(async ({ params }, res) => {
-  const entry = (await hub.listTree(params.name)).find((item) => item.type === "blob" && /^readme\.md$/i.test(item.name));
-  if (!entry) return res.json({ markdown: "" });
-  if (entry.size > 256 * 1024) throw badRequest("The card exceeds the 256 KiB preview limit.");
-  const bytes = await hub.readFile(params.name, entry.path);
-  if (bytes.length > 256 * 1024) throw badRequest("The card exceeds the 256 KiB preview limit.");
-  res.json({ markdown: bytes.toString("utf8") });
+  res.json({ markdown: await hub.card(params.name) });
 }));
 api.post("/repos/:name/upload", route(async ({ params, body, operator }, res) => {
   if (!operator) {

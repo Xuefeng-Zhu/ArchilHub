@@ -203,13 +203,13 @@ printf '%s\\n' ${quote(repo.head)} ${quote("^" + base)} | ${gitDir} pack-objects
 export async function treeStorage(repo, folder = "") {
   if (repo.backend === "hosted") {
     try {
-      return (await (await getRepo(repo)).tree(repo.defaultBranch, folder || undefined)).entries;
+      return (await (await getRepo(repo)).tree(repo.head || repo.defaultBranch, folder || undefined)).entries;
     } catch (error) {
       if (error.status === 404) return [];
       throw error;
     }
   }
-  const treeish = `${ref(repo)}${folder ? `:${folder}` : ""}`;
+  const treeish = `${repo.head || ref(repo)}${folder ? `:${folder}` : ""}`;
   const output = demo.mounted
     ? await demo.query("ls-tree", "-z", "-l", treeish)
     : Buffer.from(await diskExec(repo, `if ${gitDir} cat-file -e ${quote(treeish)} 2>/dev/null; then ${gitDir} ls-tree -z -l ${quote(treeish)} | base64 -w0; fi`), "base64");
@@ -255,7 +255,7 @@ async function diskFile(repo, path) {
 find /mnt/archil/exports -maxdepth 1 -type f -mmin +10 -delete 2>/dev/null || true
 cp "files/$oid" /mnt/archil/${key}`;
   const output = await diskExec(repo, `set -eu
-oid=$(${gitDir} rev-parse --verify ${quote(`${ref(repo)}:${path}`)} 2>/dev/null || true)
+oid=$(${gitDir} rev-parse --verify ${quote(`${repo.head || ref(repo)}:${path}`)} 2>/dev/null || true)
 [ -f "files/$oid" ] || exit 0
 ${repo.branch ? exportFile : ""}
 printf '%s' "$oid"`);
@@ -263,12 +263,28 @@ printf '%s' "$oid"`);
   return { disk, key: repo.branch ? key : diskKey(output) };
 }
 
-export async function readStorage(repo, path) {
-  if (demo.mounted) return demo.query("cat-file", "blob", `${ref(repo)}:${path}`);
-  if (repo.backend === "hosted") return Buffer.from(await (await getRepo(repo)).blob(repo.defaultBranch, path, { lfs: "resolve" }));
+async function bounded(stream, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.byteLength;
+    if (size > limit) throw fail("Preview byte limit exceeded.", 413);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+export async function readStorage(repo, path, limit = 16 * 1024 ** 2) {
+  if (demo.mounted) return bounded((await demo.blob(repo, path)).stream, limit);
+  if (repo.backend === "hosted") {
+    return bounded(await (await getRepo(repo)).blobStream(repo.head || repo.defaultBranch, path, { lfs: "resolve" }), limit);
+  }
   const { disk, key } = await diskFile(repo, path);
   try {
-    return Buffer.from(await disk.getObject(key));
+    const { url } = await disk.share(key, { expiresIn: 90 });
+    const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw fail("Preview fetch failed.", 502);
+    return await bounded(response.body, limit);
   } finally {
     if (repo.branch) await disk.deleteObject(key);
   }
