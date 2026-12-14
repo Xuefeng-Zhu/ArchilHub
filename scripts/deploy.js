@@ -38,33 +38,14 @@ async function provision(state, deployment) {
     await sb.start({ mounts });
     verify();
   }
-  if (!deployment.tokenId) {
-    console.log("Creating dedicated deployment token");
-    const credentials = await archil.tokens.create({ name: "archilhub-web-deploy" }).catch(error => {
-      if (error.status !== 401) throw error;
-      console.warn("Token API returned 401. Deploying with read-only mounts and Space duplication disabled.");
-    });
-    if (!credentials) return { sb, save };
-    const { id, token } = credentials;
-    if (!id || !token) throw Error("Missing token metadata");
-    deployment.tokenId = id;
-    save();
-    const result = await sb.exec('set -eu; umask 077; mkdir -p /srv/hub; printf "ARCHIL_API_KEY=%s\\n" "$KEY" > /srv/hub/.env; chmod 600 /srv/hub/.env', { env: { KEY: token } });
-    if (result.exitCode !== 0) {
-      await archil.tokens.delete(id);
-      delete deployment.tokenId;
-      save();
-      throw Error("Secret installation failed");
-    }
-  }
   return { sb, save };
 }
 
 function checkCatalog(state) {
-  const fields = new Set(("repos spaces owner transferDiskId backend id diskId defaultBranch name type title description task createdAt updatedAt likes downloads head forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
+  const fields = new Set(("repos spaces owner createTimes forkTimes launchTimes transferDiskId backend id diskId defaultBranch name type title description task createdAt updatedAt likes downloads head forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
   const validName = /^hf-[a-z0-9-]+$/;
   JSON.stringify(state, (key, value) => {
-    if (key && !fields.has(key) && !validName.test(key)) throw Error("Unexpected catalog field");
+    if (key && !/^\d+$/.test(key) && !fields.has(key) && !validName.test(key)) throw Error("Unexpected catalog field");
     if (typeof value === "string" && (/bearer |password|secret|token|key-|[a-z0-9_+/=-]{48,}/i.test(value) && key !== "url" ||
         value.includes(process.env.ARCHIL_API_KEY || "\0"))) throw Error("Possible catalog credential");
     if (key === "url" && !/^https:\/\/[a-z0-9.-]+\.archil\.app$/.test(value)) throw Error("Unexpected Space URL");
@@ -101,7 +82,14 @@ export async function deploy() {
       await run(`printf %s "$DATA" | base64 -d ${i ? ">>" : ">"} ${path}`, { DATA: encoded.slice(i, i + 96000) });
     }
   }
-  if (deployment.tokenId) await run('test "$(stat -c %a .env)" = 600 && grep -q "^ARCHIL_API_KEY=." .env || exit 1');
+  // Install only a hub-specific admin secret. Public sandboxes need no account key.
+  if (process.env.ARCHILHUB_ADMIN_TOKEN) {
+    if (!/^[a-zA-Z0-9_-]{24,128}$/.test(process.env.ARCHILHUB_ADMIN_TOKEN)) throw Error("Invalid admin token format");
+    await run('printf "ARCHILHUB_ADMIN_TOKEN=%s\\n" "$ADMIN" > admin.env', { ADMIN: process.env.ARCHILHUB_ADMIN_TOKEN });
+  } else {
+    await run('test -s admin.env || printf "ARCHILHUB_ADMIN_TOKEN=%s\\n" "$(openssl rand -hex 32)" > admin.env');
+  }
+  await run("chmod 600 admin.env");
   console.log("Building and uploading hub");
   execFileSync("npm", ["--prefix", "web", "run", "build"], { stdio: "inherit" });
   await upload(execFileSync("tar", ["czf", "-", "package.json", "package-lock.json", "src", "web/dist", "scripts/app.py"]), "app.tar.gz");
@@ -126,7 +114,7 @@ export async function deploy() {
   await upload(Buffer.from(JSON.stringify(state)), "seed.json");
   console.log("Starting supervised service");
   const refs = repos.map(r => `git --git-dir=catalog.git update-ref refs/heads/${r.name} ${r.head}`).join("\n");
-  const key = deployment.tokenId ? "--env-file=/srv/hub/.env" : "";
+  const key = "--env-file=/srv/hub/admin.env";
   await run(`mkdir -p data
     ${refs}
     if archil-sandbox services get hub >/dev/null 2>&1; then archil-sandbox services stop hub; fi
@@ -138,7 +126,7 @@ export async function deploy() {
       if (fs.existsSync(file)) {
         const old = read(file);
         if (old.owner !== seed.owner) process.exit(1);
-        seed.forkTimes = old.forkTimes;
+        for (const field of ["forkTimes", "launchTimes", "createTimes"]) seed[field] = old[field];
         for (const [name, repo] of Object.entries(old.repos)) {
           if (repo.expiresAt) seed.repos[name] = repo;
           else if (seed.repos[name]) Object.assign(seed.repos[name], { likes: repo.likes, downloads: repo.downloads });

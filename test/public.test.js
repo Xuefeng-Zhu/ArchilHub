@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("public Git refs, rolling quota, sandbox cap and expiry", async t => {
+test("public Git refs, rolling quota, disabled duplication and expiry", async t => {
   const dir = await mkdtemp(join(tmpdir(), "ahub-public-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   Object.assign(process.env, {
@@ -38,8 +38,7 @@ test("public Git refs, rolling quota, sandbox cap and expiry", async t => {
   t.mock.method(globalThis, "fetch", async () => new Response("ok"));
   create({ name: "archilhub-web" });
   create({ name: "hf-source" });
-  for (let i = 0; i < 8; i++) await hub.duplicateSpace("app");
-  await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
+  await assert.rejects(hub.duplicateSpace("app"), { status: 403 });
   for (let i = 0; i < 20; i++) {
     const fork = await hub.forkRepo("app", "app");
     assert.match(fork.name, /^hf-public-/);

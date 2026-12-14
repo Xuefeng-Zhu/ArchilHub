@@ -11,7 +11,7 @@ import {
 import { datasetPage, parseDataset } from "./dataset.js";
 
 export const isPublic = process.env.ARCHILHUB_PUBLIC === "1";
-export const canDuplicate = !isPublic;
+export const canDuplicate = !isPublic || (process.env.ARCHILHUB_ALLOW_DUPLICATE === "1" && Boolean(process.env.ARCHIL_API_KEY));
 const dir = resolve(process.env.AHUB_DATA_DIR || ".hf-data");
 const stateFile = resolve(dir, "state.json");
 const lock = resolve(dir, "write.lock");
@@ -88,12 +88,20 @@ export function listRepos({ type, query = "" } = {}) {
 
 export const getRepo = lookup;
 
+function charge(current, field, max) {
+  current[field] = (current[field] || []).filter(t => t > Date.now() - 3600000);
+  if (current[field].length >= max) throw fail("Hourly operation limit reached. Try again later.", 429);
+  current[field].push(Date.now());
+  save(current);
+}
+
 export function createRepo(type, input, meta = {}, { existingDiskId } = {}) {
   const name = repoName(input);
   if (!types.includes(type)) throw fail("Choose model, dataset, or space.");
   const text = (key, max) => typeof meta[key] === "string" ? meta[key].trim().slice(0, max) : "";
   return change(async (current) => {
     if (current.repos[name]) throw fail("Repository already exists.", 409);
+    charge(current, "createTimes", 20);
     const storage = await createStorage(name, existingDiskId);
     const repo = {
       ...storage, name, type, title: text("title", 80) || name, description: text("description", 360),
@@ -112,7 +120,7 @@ export function seedWeights(input) {
   });
 }
 
-export function uploadFiles(input, files, message = "Upload files") {
+export function uploadFiles(input, files, message = "Upload files", noteOnly = false) {
   if (!Array.isArray(files) || !files.length || files.length > 1000) throw fail("Supply 1–1,000 files.");
   const paths = new Set();
   const changes = files.map(({ path, content, mode }) => {
@@ -125,7 +133,9 @@ export function uploadFiles(input, files, message = "Upload files") {
   if (typeof message !== "string" || !message.trim() || message.length > 500 || message.includes("\0")) throw fail("Use a commit message of 1–500 characters.");
   return change(async (current) => {
     const repo = lookup(input, current);
-    const commit = await commitStorage(repo, changes, message);
+    if (noteOnly && (!isPublic || !demo.mounted || !repo.name.startsWith("hf-public-") || !repo.forkedFrom ||
+        !(repo.expiresAt > Date.now()) || repo.type !== "model")) throw fail("Choose a temporary public model fork.", 403);
+    const commit = demo.mounted ? await demo.commit(repo, changes, message, noteOnly) : await commitStorage(repo, changes, message);
     repo.updatedAt = now();
     repo.head = commit.commit;
     return commit;
@@ -189,10 +199,8 @@ export function forkRepo(input, newName) {
     if (current.repos[name]) throw fail("Repository already exists.", 409);
     if (isPublic) {
       if (!demo.mounted) throw fail("Demo storage unavailable.", 503);
-      current.forkTimes = (current.forkTimes || []).filter(t => t > Date.now() - 3600000);
-      if (current.forkTimes.length >= 20) throw fail("Public fork limit reached. Try again later.", 429);
-      current.forkTimes.push(Date.now());
     }
+    charge(current, "forkTimes", 20);
     const storage = isPublic ? await demo.fork(source, name) : await forkWithTransferDisk(current, source, name);
     const fork = {
       ...source, ...storage, name, title: name, forkedFrom: source.name,
@@ -385,6 +393,7 @@ export function startSpace(input) {
     const existing = current.spaces[repo.name];
     if (existing?.sandboxId || existing?.reserved) throw fail("This Space already has a sandbox. Stop it before starting again.", 409);
     await capacity(current);
+    charge(current, "launchTimes", 30);
     const space = reserve(current, repo.name, repo.name);
     const start = performance.now();
     const sb = await attachSandbox(current, space, start, () => archil.sandboxes.create({
@@ -423,6 +432,7 @@ export function duplicateSpace(input, { name: requestedName } = {}) {
     const name = repoName(requestedName || `${source.name.slice(0, 32)}-copy-${randomUUID().slice(0, 6)}`);
     if (current.spaces[name] || current.repos[name]) throw fail("That name is already in use.", 409);
     await capacity(current);
+    charge(current, "launchTimes", 30);
     const space = reserve(current, name, source.repo, { duplicatedFrom: source.name, ...(isPublic && { expiresAt: Date.now() + 900000 }) });
     const start = performance.now();
     const fork = await attachSandbox(current, space, start, () => original.fork({
@@ -486,7 +496,10 @@ export async function spaceLogs(input) {
   const sandbox = await findOwned(current.spaces[repoName(input)], current);
   if (sandbox?.status !== "running") throw fail("Start the Space to read its logs.", 409);
   const result = await sandbox.exec("archil-sandbox services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
-  return result.stdout;
+  return result.stdout.slice(-16384).split("\n").slice(-100).map(line =>
+    /authorization|bearer|token|secret|password|api.?key|cookie|key-|[A-Za-z0-9_+/-]{32,}/i.test(line) ||
+    [process.env.ARCHIL_API_KEY, process.env.ARCHILHUB_ADMIN_TOKEN].some(key => key && line.includes(key))
+      ? "[redacted]" : line).join("\n");
 }
 
 export async function reapPublic(now = Date.now()) {

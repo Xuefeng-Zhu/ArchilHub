@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { performance } from "node:perf_hooks";
@@ -33,4 +36,30 @@ export async function blob(repo, file) {
   child.on("error", error => child.stdout.destroy(error));
   child.stdout.on("close", () => child.kill());
   return { stream: Readable.toWeb(child.stdout) };
+}
+
+// A private index keeps the inherited trees intact and never checks out weights.
+export async function commit(repo, files, message, noteOnly) {
+  const dir = await mkdtemp(join(tmpdir(), "hub-index-"));
+  const git = async (...command) => (await run("git", args(...command), {
+    env: { ...env, GIT_INDEX_FILE: join(dir, "index"), GIT_AUTHOR_NAME: "ArchilHub",
+      GIT_AUTHOR_EMAIL: "hub@example.org", GIT_COMMITTER_NAME: "ArchilHub", GIT_COMMITTER_EMAIL: "hub@example.org" },
+  })).stdout.trim();
+  try {
+    await git("read-tree", repo.head);
+    for (const { path, content, mode } of files) {
+      if (noteOnly && (await git("ls-files", "--", path) || (await git("ls-files", "--stage", "--", "notes")).endsWith("\tnotes"))) {
+        throw Object.assign(Error("Note path already occupied."), { status: 409 });
+      }
+      const file = join(dir, "blob");
+      await writeFile(file, content);
+      const oid = await git("hash-object", "-w", file);
+      await git("update-index", "--add", "--cacheinfo", mode || "100644", oid, path);
+    }
+    const commit = await git("commit-tree", await git("write-tree"), "-p", repo.head, "-m", message);
+    await git("update-ref", ref(repo.name), commit, repo.head);
+    return { commit };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }

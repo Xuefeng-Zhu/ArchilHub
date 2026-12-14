@@ -6,6 +6,8 @@ import { pipeline } from "node:stream/promises";
 import * as hub from "./hub.js";
 import { previewMoodMeter } from "./archil-storage.js";
 
+import { timingSafeEqual } from "node:crypto";
+
 const app = express();
 const api = express.Router();
 const web = fileURLToPath(new URL("../web/dist/", import.meta.url));
@@ -14,12 +16,20 @@ const host = process.env.AHUB_HOST || "127.0.0.1";
 const route = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res)).catch(next);
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 
+const exposed = hub.isPublic || !["127.0.0.1", "::1", "localhost"].includes(host);
+const admin = process.env.ARCHILHUB_ADMIN_TOKEN;
+const parsePublic = express.json({ limit: "4kb" });
+const parseAdmin = express.json({ limit: "64mb" });
+let exportsActive = 0;
 app.disable("x-powered-by");
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
-  if (hub.isPublic) {
+  const supplied = Buffer.from(req.get("authorization") || "");
+  const expected = Buffer.from("Bearer " + admin);
+  req.operator = !exposed || Boolean(admin && supplied.length === expected.length && timingSafeEqual(supplied, expected));
+  if (!req.operator) {
     const read = ["GET", "HEAD"].includes(req.method) && !/\/(logs|preview)\/?$/i.test(req.path);
-    const write = req.method === "POST" && (/^\/repos\/[^/]+\/(like|fork)$/.test(req.path) ||
+    const write = hub.isPublic && req.method === "POST" && (/^\/repos\/[^/]+\/(like|fork|upload)$/.test(req.path) ||
       (hub.canDuplicate && /^\/spaces\/[^/]+\/duplicate$/.test(req.path)));
     if (!read && !write) return res.status(403).json({ error: "Disabled in the public demo." });
   }
@@ -32,7 +42,7 @@ app.use("/api", (req, res, next) => {
     }
   }
   next();
-}, express.json({ limit: hub.isPublic ? "4kb" : "64mb" }), api);
+}, (req, res, next) => (req.operator ? parseAdmin : parsePublic)(req, res, next), api);
 
 api.get("/health", (_req, res) => res.json({ ok: true }));
 api.get("/repos", route((req, res) => res.json(hub.listRepos({ type: req.query.type, query: req.query.q }))));
@@ -51,7 +61,15 @@ api.get("/repos/:name/card", route(async ({ params }, res) => {
   if (bytes.length > 256 * 1024) throw badRequest("The card exceeds the 256 KiB preview limit.");
   res.json({ markdown: bytes.toString("utf8") });
 }));
-api.post("/repos/:name/upload", route(async ({ params, body }, res) => {
+api.post("/repos/:name/upload", route(async ({ params, body, operator }, res) => {
+  if (!operator) {
+    const note = body?.files?.[0];
+    if (!Array.isArray(body?.files) || body.files.length !== 1 || note?.path !== "notes/experiment.md" ||
+        typeof note.content !== "string" || !note.content.trim() || note.content.length > 500 || note.mode || note.base64 != null) {
+      return res.status(403).json({ error: "Only one short experiment note is allowed." });
+    }
+    return res.status(201).json(await hub.uploadFiles(params.name, [{ path: note.path, content: note.content }], "Add experiment note", true));
+  }
   if (!Array.isArray(body?.files)) throw badRequest("Supply an array of files.");
   const files = body.files.map((file) => {
     if (!file || typeof file !== "object") throw badRequest("Supply a path and contents for each file.");
@@ -65,14 +83,23 @@ api.post("/repos/:name/upload", route(async ({ params, body }, res) => {
 }));
 api.get("/repos/:name/download", route(async ({ params, query, method }, res) => {
   const file = hub.repoPath(query.path);
-  const { url, stream } = await hub.download(params.name, file, { count: method !== "HEAD" });
-  if (url) return res.redirect(302, url);
   res.attachment(posix.basename(file));
   if (method === "HEAD") {
-    await stream.cancel();
+    const folder = posix.dirname(file);
+    const entry = (await hub.listTree(params.name, folder === "." ? "" : folder)).find(item => item.path === file && item.type === "blob");
+    if (!entry) throw Object.assign(Error("File not found."), { status: 404 });
+    if (entry.size != null) res.set("Content-Length", String(entry.size));
     return res.end();
   }
-  await pipeline(stream, res);
+  if (exportsActive >= 4) throw Object.assign(Error("Download capacity reached."), { status: 429 });
+  exportsActive++;
+  try {
+    const { url, stream } = await hub.download(params.name, file);
+    if (url) return res.redirect(302, url);
+    await pipeline(stream, res);
+  } finally {
+    exportsActive--;
+  }
 }));
 api.get("/repos/:name/dataset", route(async ({ params, query }, res) => {
   const { file, page, limit, q: queryText } = query;
