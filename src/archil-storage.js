@@ -45,18 +45,41 @@ async function withTemp(fn) {
   }
 }
 
-const ref = (repo) => `refs/heads/${repo.name}`;
+const ref = (repo) => `refs/heads/${repo.gitRef || repo.name}`;
 const gitDir = "git -c user.name=ArchilHub -c user.email=hub@archilhub.local --git-dir=hub.git";
 const diskKey = (oid) => `files/${oid}`;
 const getDisk = (repo) => archil.disks.get(repo.diskId);
 const getRepo = (repo) => archil.git.repos.get(repo.id);
-const diskExec = async (repo, command) => {
-  const result = await archil.disks.exec(repo.diskId, command, {
-    baseImage: "node:24-bookworm", timeoutSeconds: 180,
-  });
-  if (result.exitCode !== 0) throw fail("Archil disk Git command failed.", 502);
-  return result.stdout;
-};
+// Object APIs only address the root. Branch transfers use temporary files on
+// a separate disk mounted at /mnt/archil, never the source disk's root.
+const transferDisk = (repo) => archil.disks.get(repo.branch ? repo.transferDiskId : repo.diskId);
+async function diskExec(repo, command) {
+  const runCommand = async (id, script) => {
+    const result = await archil.disks.exec(id, script);
+    if (result.exitCode !== 0) throw fail("Archil disk command failed.", 502);
+    return result.stdout;
+  };
+  if (!repo.branch) return runCommand(repo.diskId, command);
+
+  const disk = await getDisk(repo);
+  const token = await disk.createToken(`ahub-${randomUUID()}`);
+  try {
+    // Only the default serverless image ships the Archil CLI. Run in a
+    // subshell so even an explicit exit cannot bypass the flushing unmount.
+    return await runCommand(repo.transferDiskId, `set -eu
+branch_dir=$(mktemp -d)
+ARCHIL_MOUNT_TOKEN=${quote(token.token)} archil -q mount ${quote(repo.diskId)} "$branch_dir" --branch ${quote(repo.branch)} --region ${quote(disk.region)}
+trap 'archil -q unmount "$branch_dir"' EXIT
+(
+cd "$branch_dir"
+${command}
+)
+archil -q unmount "$branch_dir"
+trap - EXIT`);
+  } finally {
+    await disk.removeTokenUser(token.identifier);
+  }
+}
 
 export async function createStorage(name, existingDiskId) {
   if (process.env.ARCHIL_GIT_URL) {
@@ -106,15 +129,30 @@ export async function commitStorage(repo, files, message) {
       return { commit: (await git(["rev-parse", "HEAD"], { cwd, env })).stdout.trim() };
     });
   }
-  const disk = await getDisk(repo);
+  const disk = await transferDisk(repo);
   const changes = [];
-  for (const file of files) {
-    const oid = oidOf(file.content);
-    if (!await disk.objectExists(diskKey(oid))) await disk.putObject(diskKey(oid), file.content);
-    changes.push({ path: file.path, oid, mode: file.mode || "100644" });
+  const staged = [];
+  try {
+    for (const file of files) {
+      const oid = oidOf(file.content);
+      const key = repo.branch ? randomUUID() : diskKey(oid);
+      if (repo.branch) staged.push(key);
+      if (repo.branch || !await disk.objectExists(key)) await disk.putObject(key, file.content);
+      changes.push({ path: file.path, oid, mode: file.mode || "100644" });
+    }
+    const prepare = staged.map((key, i) =>
+      `cp /mnt/archil/${key} files/${changes[i].oid}`).join("\n");
+    return await commitDisk(repo, changes, message, prepare);
+  } finally {
+    await Promise.all(staged.map(key => disk.deleteObject(key)));
   }
+}
+
+async function commitDisk(repo, changes, message, prepare = "") {
   const manifest = Buffer.from(JSON.stringify(changes)).toString("base64");
   const command = `set -eu
+mkdir -p files
+${prepare}
 export GIT_INDEX_FILE=$(mktemp)
 rm -f "$GIT_INDEX_FILE"
 trap 'rm -f "$GIT_INDEX_FILE"' EXIT
@@ -182,17 +220,25 @@ export async function logStorage(repo) {
 }
 
 async function diskFile(repo, path) {
-  const oid = (await diskExec(repo, `${gitDir} rev-parse --verify ${quote(`${ref(repo)}:${path}`)} 2>/dev/null || true`)).trim();
-  if (!/^[a-f0-9]{40}$/.test(oid)) throw fail("File not found.", 404);
-  const disk = await getDisk(repo);
-  if (!await disk.objectExists(diskKey(oid))) throw fail("File not found.", 404);
-  return { disk, key: diskKey(oid) };
+  const disk = await transferDisk(repo);
+  const key = randomUUID();
+  const output = await diskExec(repo, `set -eu
+oid=$(${gitDir} rev-parse --verify ${quote(`${ref(repo)}:${path}`)} 2>/dev/null || true)
+[ -f "files/$oid" ] || exit 0
+${repo.branch ? `cp "files/$oid" /mnt/archil/${key}` : ""}
+printf '%s' "$oid"`);
+  if (!/^[a-f0-9]{40}$/.test(output)) throw fail("File not found.", 404);
+  return { disk, key: repo.branch ? key : diskKey(output) };
 }
 
 export async function readStorage(repo, path) {
   if (repo.backend === "hosted") return Buffer.from(await (await getRepo(repo)).blob(repo.defaultBranch, path, { lfs: "resolve" }));
   const { disk, key } = await diskFile(repo, path);
-  return Buffer.from(await disk.getObject(key));
+  try {
+    return Buffer.from(await disk.getObject(key));
+  } finally {
+    if (repo.branch) await disk.deleteObject(key);
+  }
 }
 
 export async function downloadStorage(repo, path) {
@@ -200,26 +246,37 @@ export async function downloadStorage(repo, path) {
     return { stream: await (await getRepo(repo)).blobStream(repo.defaultBranch, path, { lfs: "resolve" }) };
   }
   const { disk, key } = await diskFile(repo, path);
-  return { url: (await disk.share(key, { expiresIn: 90 })).url };
+  try {
+    return { url: (await disk.share(key, { expiresIn: 90 })).url };
+  } finally {
+    // Keep the export available throughout the signed link's lifetime.
+    if (repo.branch) setTimeout(() => disk.deleteObject(key).catch(() => {}), 120_000).unref();
+  }
 }
 
-export async function forkStorage(repo, name) {
+export async function forkStorage(repo, name, transferDiskId) {
   if (repo.backend === "hosted") {
     const remote = await getRepo(repo);
     const start = performance.now();
     const { id, diskId, defaultBranch, remoteUrl } = await remote.fork({ name });
     return { backend: "hosted", id, diskId, defaultBranch, remoteUrl, forkMs: elapsed(start) };
   }
+  const disk = await getDisk(repo);
+  const checkpoint = `fork-${randomUUID()}`;
   const start = performance.now();
-  await diskExec(repo, `${gitDir} branch ${quote(name)} ${quote(ref(repo))}`);
-  return { backend: "disk", id: name, diskId: repo.diskId, defaultBranch: "main", forkMs: elapsed(start) };
+  await diskExec(repo, `archil -q checkpoints create "$PWD" ${checkpoint}`);
+  await disk.createBranch({ name, fromCheckpoint: checkpoint, fromBranch: repo.branch });
+  return {
+    backend: "disk", id: name, diskId: repo.diskId, branch: name, checkpoint,
+    gitRef: repo.gitRef || repo.name, transferDiskId, defaultBranch: repo.defaultBranch, forkMs: elapsed(start),
+  };
 }
 
 export async function withBundle(repo, fn) {
   const key = `bundles/${randomUUID()}.bundle`;
-  const disk = await getDisk(repo);
+  const disk = await transferDisk(repo);
   try {
-    await diskExec(repo, `mkdir -p bundles && ${gitDir} bundle create ${quote(key)} ${quote(ref(repo))}`);
+    await diskExec(repo, `mkdir -p /mnt/archil/bundles && ${gitDir} bundle create /mnt/archil/${key} ${quote(ref(repo))}`);
     const { url } = await disk.share(key, { expiresIn: 180 });
     return await fn(url);
   } finally {
@@ -240,7 +297,7 @@ export async function cloneStorage(repo, destination) {
     if (!response?.ok) throw fail("Could not fetch the Archil Git bundle.", 502);
     const bundle = resolve(cwd, "repo.bundle");
     await pipeline(response.body, createWriteStream(bundle, { mode: 0o600 }));
-    await git(["clone", "--branch", repo.name, "--", bundle, destination]);
+    await git(["clone", "--branch", repo.gitRef || repo.name, "--", bundle, destination]);
     await git(["remote", "remove", "origin"], { cwd: destination });
     await git(["branch", "-m", repo.defaultBranch], { cwd: destination });
   }));

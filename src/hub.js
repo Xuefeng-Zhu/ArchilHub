@@ -154,7 +154,11 @@ export function forkRepo(input, newName) {
   return change(async (current) => {
     const source = lookup(input, current);
     if (current.repos[name]) throw fail("Repository already exists.", 409);
-    const storage = await forkStorage(source, name);
+    if (source.backend === "disk" && !current.transferDiskId) {
+      current.transferDiskId = (await archil.disks.create({ name: `hf-transfer-${current.owner.slice(0, 12)}` })).disk.id;
+      save(current);
+    }
+    const storage = await forkStorage(source, name, current.transferDiskId);
     const fork = {
       ...source, ...storage, name, title: name, forkedFrom: source.name,
       createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
@@ -321,7 +325,7 @@ export function startSpace(input, { allowSecond = false } = {}) {
           `set -eu
           trap 'rm -f /tmp/ahub.bundle' EXIT
           curl -fsS "$BUNDLE_URL" -o /tmp/ahub.bundle
-          git clone --branch ${quote(repo.name)} /tmp/ahub.bundle /app
+          git clone --branch ${quote(repo.gitRef || repo.name)} /tmp/ahub.bundle /app
           git -C /app remote remove origin`, { BUNDLE_URL: url }));
       }
       const command = 'cd /app && export PORT=8080 && if [ -f app.py ]; then exec python3 -u app.py; elif [ -f package.json ]; then exec npm start; else exec node app.js; fi';
