@@ -34,7 +34,7 @@ const post = (url, data = {}) => request(url, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
 });
 
-function useResource(url) {
+function useResource(url, refresh = 0) {
   const [result, setResult] = useState({});
   useEffect(() => {
     if (!url) return;
@@ -44,7 +44,7 @@ function useResource(url) {
       (error) => { if (!controller.signal.aborted) setResult({ url, error: error.message }); },
     );
     return () => controller.abort();
-  }, [url]);
+  }, [url, refresh]);
   return result.url === url ? result : {};
 }
 
@@ -261,7 +261,13 @@ function Dataset({ repo, initialFile }) {
 
 function Space({ repo, toast }) {
   const [revision, refresh] = useState(0);
-  const { data, error } = useResource(spaceApi(repo.name, `?refresh=${revision}`));
+  const { data: status, error } = useResource(spaceApi(repo.name), revision);
+  useEffect(() => {
+    const update = () => refresh(n => n + 1);
+    window.addEventListener("focus", update);
+    return () => window.removeEventListener("focus", update);
+  }, []);
+  const data = status || (error && { name: repo.name, status: "unknown", publicDemo: repo.publicDemo });
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState(null);
   const action = async (name, operation) => {
@@ -279,15 +285,15 @@ function Space({ repo, toast }) {
       setBusy(false);
     }
   };
-  if (error) return <Notice error>{error}</Notice>;
   if (!data) return <Notice>Checking Space status…</Notice>;
   const running = data.status === "running" && data.url;
   const hasSandbox = data.sandboxId || data.reserved;
   return <section className="panel">
+    {error && <Notice error>{error} <button className="button" onClick={() => refresh(n => n + 1)}>Retry status</button></Notice>}
     <div className="panel-heading space-toolbar">
       <span className="space-status"><i className={running ? "live" : ""} /> {data.status}</span>
       {running && <a className="button" href={data.url} target="_blank" rel="noreferrer">Open app <ArrowUpRight size={17} /></a>}
-      {!data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> Stop Space</button>
+      {!error && !data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> {data.status === "missing" ? "Clear missing Space" : "Stop Space"}</button>
         : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>)}
       {running && data.canDuplicate && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
       {running && !data.publicDemo && <button className="button" disabled={busy} onClick={async () => {
@@ -303,7 +309,7 @@ function Space({ repo, toast }) {
         <div className="file-row"><strong>{i ? "Copy" : "Original"} · {space.name}</strong>
           <span>{space.status}{space.readyMs != null && space.status === "running" && ` in ${timing(space.readyMs)}`}</span>
           {i > 0 && space.url && <a href={space.url} target="_blank" rel="noreferrer">Open</a>}
-          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>Stop copy</button>}
+          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>{space.status === "running" ? "Stop copy" : "Clear copy"}</button>}
         </div>
         {space.status === "running" && space.url ? <iframe className="space-frame" src={space.url} title={space.name} sandbox="allow-forms allow-scripts allow-same-origin" /> :
           !i && !data.publicDemo && repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>

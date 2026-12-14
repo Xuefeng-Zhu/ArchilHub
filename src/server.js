@@ -40,7 +40,7 @@ api.post("/repos", route(async ({ body }, res) => {
   const { type, name, ...metadata } = body || {};
   res.status(201).json(await hub.createRepo(type, name, metadata));
 }));
-api.get("/repos/:name", route(({ params }, res) => res.json(hub.getRepo(params.name))));
+api.get("/repos/:name", route(({ params }, res) => res.json({ ...hub.getRepo(params.name), publicDemo: hub.isPublic })));
 api.get("/repos/:name/tree", route(async ({ params, query }, res) => res.json(await hub.listTree(params.name, query.path))));
 api.get("/repos/:name/commits", route(async ({ params }, res) => res.json(await hub.listCommits(params.name))));
 api.get("/repos/:name/card", route(async ({ params }, res) => {

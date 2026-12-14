@@ -447,12 +447,25 @@ export async function spaceStatus(input) {
     if (lookup(name, current).type !== "space") throw fail("Choose a Space repository.");
     return { name, status: "stopped", duplicates: [] };
   }
-  if (!canDuplicate) return { ...space, duplicates: [] };
-  const sandbox = await findOwned(space, current);
-  const status = sandbox?.status || (space.sandboxId ? "missing" : space.status);
-  const duplicates = Object.values(current.spaces).filter((entry) =>
-    entry.duplicatedFrom === name && (entry.sandboxId || entry.reserved)).map(({ name, status, url, readyMs }) => ({ name, status, url, readyMs }));
-  return { ...space, status, url: status === "running" ? space.url : undefined, duplicates };
+  async function live(entry) {
+    let status = entry.status;
+    if (isPublic && !canDuplicate) {
+      // The keyless deployment can check its recorded HTTPS endpoint only.
+      if (status === "running") {
+        const response = await fetch(entry.url, { signal: AbortSignal.timeout(4000), redirect: "manual" }).catch(() => null);
+        await response?.body?.cancel();
+        if (!response?.ok) status = "unreachable";
+      }
+    } else {
+      const sandbox = await findOwned(entry, current);
+      status = sandbox?.status || (entry.sandboxId ? "missing" : entry.status);
+    }
+    return { ...entry, status, url: status === "running" ? entry.url : undefined };
+  }
+  const copies = Object.values(current.spaces).filter(entry =>
+    entry.duplicatedFrom === name && (entry.sandboxId || entry.reserved));
+  const [original, ...duplicates] = await Promise.all([space, ...copies].map(live));
+  return { ...original, duplicates };
 }
 
 export async function spaceLogs(input) {
