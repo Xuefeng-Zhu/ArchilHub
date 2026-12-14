@@ -126,8 +126,9 @@ export const listCommits = (name) => logStorage(lookup(name));
 export const readFile = (name, file) => readStorage(lookup(name), repoPath(file));
 export const cloneRepo = (name, destination) => cloneStorage(lookup(name), resolve(destination || repoName(name)));
 
-export async function download(name, file) {
+export async function download(name, file, { count = true } = {}) {
   const result = await downloadStorage(lookup(name), repoPath(file));
+  if (!count) return result;
   try {
     await change((current) => ++lookup(name, current).downloads);
   } catch (error) {
