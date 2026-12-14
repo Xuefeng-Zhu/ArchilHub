@@ -43,6 +43,8 @@ test("public compute endpoints", async t => {
     "SELECT * FROM glob('/tmp/*')", "COPY data TO '/tmp/blocked.csv'"]) {
     assert.equal((await query(sql)).status, 400, sql);
   }
-  for (let i = 0; i < 20; i++) assert.equal((await post("model/inference", { text: "x".repeat(1001) })).status, 400);
+  const expensive = await query("SELECT sum(sin(i)) FROM range(100000000000) AS t(i)");
+  assert.equal(expensive.status, 408);
+  for (let i = 0; i < 19; i++) assert.equal((await post("model/inference", { text: "x".repeat(1001) })).status, 400);
   assert.equal((await post("model/inference", { text: "test" })).status, 429);
 });

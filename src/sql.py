@@ -1,12 +1,16 @@
 """One disposable DuckDB database per request. Only trusted code opens files."""
 import json
 import re
+import resource
 import sys
 import time
 import duckdb
 
 
 def query(files, sql):
+    # DuckDB's buffer budget excludes Python objects and some expression allocations.
+    if sys.platform == "linux":
+        resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2, 384 * 1024**2))
     db = duckdb.connect(config={"threads": 1, "memory_limit": "96MB", "temp_directory": "",
                                 "autoload_known_extensions": False, "autoinstall_known_extensions": False,
                                 "python_enable_replacements": False})
