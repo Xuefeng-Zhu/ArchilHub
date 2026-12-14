@@ -160,6 +160,19 @@ export const listCommits = (name) => logStorage(lookup(name));
 export const readFile = (name, file) => readStorage(lookup(name), repoPath(file));
 export const cloneRepo = (name, destination) => cloneStorage(lookup(name), resolve(destination || repoName(name)));
 
+export function refreshHostedHead(name) {
+  return change(async current => {
+    const repo = lookup(name, current);
+    if (repo.backend !== "hosted" || demo.mounted) throw fail("Operator hosted repository required.");
+    const head = (await logStorage(repo))[0]?.oid;
+    if (!head) throw fail("Hosted branch is empty.");
+    if (repo.head !== head) {
+      repo.head = head;
+      repo.updatedAt = now();
+    }
+  });
+}
+
 export function pushRepo(name, directory = ".") {
   return change(async (current) => {
     const repo = lookup(name, current);

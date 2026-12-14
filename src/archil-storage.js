@@ -1,4 +1,6 @@
+import { EnvHttpProxyAgent, fetch as proxyFetch } from "undici";
 import * as demo from "./demo-git.js";
+import { ArchilGit } from "@archildata/git";
 import { Archil } from "disk";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -8,7 +10,25 @@ import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { performance } from "node:perf_hooks";
 
-export const archil = new Archil({
+// The workspace proxy adds the account header only when the SDK leaves it absent.
+class HubArchil extends Archil {
+  #proxyGit;
+  get git() {
+    if (process.env.ARCHIL_GIT_PROXY_AUTH !== "1") return super.git;
+    if (this.#proxyGit) return this.#proxyGit;
+    const dispatcher = new EnvHttpProxyAgent();
+    return this.#proxyGit = new ArchilGit({
+      apiKey: "injected",
+      fetch(url, init) {
+        const headers = new Headers(init.headers);
+        headers.delete("authorization");
+        return proxyFetch(url, { ...init, headers, dispatcher });
+      },
+    });
+  }
+}
+
+export const archil = new HubArchil({
   apiKey: process.env.ARCHIL_API_KEY || "injected",
   region: process.env.ARCHIL_REGION || "aws-us-east-1",
   timeout: 75,

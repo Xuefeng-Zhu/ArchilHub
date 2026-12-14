@@ -135,7 +135,7 @@ app.get("/repo/:name", (req, res, next) => {
   if (!repo.remoteUrl) return next();
   const url = repo.remoteUrl.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   res.send(readFileSync(index, "utf8").replace('<div id="root"></div>',
-    () => `<div id="root"><h2>Use with git</h2><code>git clone ${url}</code></div>`));
+    () => `<div id="root"><p>Archil Git · Hosted</p><h2>Use with git</h2><code>git clone ${url}</code></div>`));
 });
 app.get("*", (_req, res) => {
   const index = `${web}index.html`;

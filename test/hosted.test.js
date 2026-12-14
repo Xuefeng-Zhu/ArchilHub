@@ -10,12 +10,21 @@ import { pathToFileURL } from "node:url";
 import { archil, cloneStorage, commitStorage, git, pushStorage, validateRemote } from "../src/archil-storage.js";
 import { checkCatalog } from "../scripts/deploy.js";
 
+// Keep SDK fixtures isolated even when the developer shell enables proxy auth.
+process.env.ARCHIL_GIT_PROXY_AUTH = "0";
+process.env.ARCHIL_GIT_URL = "https://git.example.invalid";
+
 test("catalog accepts credential-free hosted remotes on the configured gateway only", () => {
   const endpoint = process.env.ARCHIL_GIT_URL || "https://git.example.invalid";
   process.env.ARCHIL_GIT_URL = endpoint;
   const remoteUrl = endpoint + "/account/hf-demo.git";
   const repo = { name: "hf-demo", head: "a".repeat(40), backend: "hosted", remoteUrl };
   checkCatalog({ owner: randomUUID(), repos: { "hf-demo": repo } });
+  const hosted = { ...repo, remoteUrl: endpoint + "/user_" + "a".repeat(36) + "/hf-demo.git" };
+  const catalog = { owner: randomUUID(), repos: { "hf-demo": hosted } };
+  checkCatalog(catalog);
+  hosted.remoteUrl = hosted.remoteUrl.replace("hf-demo", "hf-other");
+  assert.throws(() => checkCatalog(catalog));
   for (const bad of [remoteUrl + "?q=1", remoteUrl + "#x", remoteUrl.replace("//", "//user@"),
     endpoint + ".example.org/repo", endpoint + "/../repo", remoteUrl + " && echo"]) {
     assert.throws(() => validateRemote(bad));

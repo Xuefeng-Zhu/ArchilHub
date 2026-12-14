@@ -35,16 +35,29 @@ The measured fork took **298 ms**, training including feature extraction **1,585
 
 The prepared workspace sets `ARCHIL_GIT_URL` and puts the project-local Git LFS binary on PATH. New operator repos default to Archil Git. The original demo seeds and disk benchmark explicitly use Archil Disk so checkpoint and copy-on-write forks still work. To create a disk repo manually, unset `ARCHIL_GIT_URL` for the creation command.
 
-**Dec 14 verification** — the configured Git gateway returned HTTP 401 on both list and create. No hosted demo or hosted timings are available yet. A separate local Git LFS 3.6.1 run used the 267,832,558-byte Signal Mini checkpoint from Archil Disk. A local bare init took 99 ms, local commit after staging 302 ms, push 504 ms and clone including LFS checkout 4,956 ms. The cloned weights matched the pinned SHA-256. These are single observations using a local file remote.
+Browse [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-hosted), [its hosted fork](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-hosted-fork) and [Diamonds](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-diamonds-hosted). **Use with git** shows a credential-free clone command. Install Git LFS before cloning Signal Mini and supply your own scoped read token.
 
-With proxy authentication enabled for the Git gateway, use the following sequence in the seeded workspace.
+| Hosted operation | Signal Mini | Diamonds |
+| --- | ---: | ---: |
+| Create repository | 3,803 ms | 1,595 ms |
+| Initial commit via API | 870 ms | 1,156 ms |
+| Push 267,832,558 bytes via Git LFS | 1,373 ms | — |
+| Clone including LFS checkout | 2,488 ms | — |
+| Hosted `repo.fork` | 6,082 ms | — |
+
+These are single observations from December 14, 2026. Create and commit include the operator hub calls and catalog updates. The Signal Mini API commit contains the card, license and tokenizer files. The push timer starts after staging and committing the weights. Clone includes local LFS setup and pull. Both Git timers exclude credential minting and the final checksum. Fork measures the SDK call alone.
+
+The prepared workspace uses `https://8080-agrhm3jtjb5dtdezgyk43ml5ei.prod-aws-us-east-1-green.archil.app`. With `ARCHIL_GIT_PROXY_AUTH=1`, the SDK leaves authentication to the wire proxy. Local HTTPS Git authentication failed here. The following commands use the existing owner-checked hub sandbox for Git transfers with temporary repository credentials. The original Signal Mini disk must already be mounted there.
 
 ```bash
 source devenv.sh
-node scripts/seed-hosted.js && node scripts/deploy.js
+node scripts/seed-hosted.js --sandbox
+node scripts/deploy.js
 ```
 
-The seed script creates `hf-signal-mini-hosted`, uploads the card and tokenizer through the commit API, pushes weights with Git LFS, checks the pointer and resolved bytes, clones with read access and checks a hosted fork. It reuses completed steps on reruns. The public service reads snapshots fetched during deployment with scoped read credentials. Redeploy to refresh them. **Use with git** shows the credential-free URL on hosted pages. Supply your own scoped read token to clone. Hosted uploads and forks run in the operator workspace.
+The seed script reuses completed steps, checks both repositories through the read API, verifies the weights against the pinned SHA-256 and compares the fork head and tree. Omit `--sandbox` for local Git on a network that supports scoped Basic authentication. Outside the proxy workspace, unset `ARCHIL_GIT_PROXY_AUTH` to use standard SDK authentication.
+
+Deployment fetches the catalog revisions and LFS objects using short-lived read credentials. The public service serves read-only hosted snapshots without an account key. Redeploy after updating the operator catalog. Hosted uploads and forks require operator access. Public temporary forks remain available on the disk-backed originals.
 
 ## Deploy
 

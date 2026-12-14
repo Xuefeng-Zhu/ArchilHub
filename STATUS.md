@@ -1,19 +1,23 @@
 # Verification record · 2026-12-14
 
-## Git round · 2026-12-14
+## Git round 2 · 2026-12-14
 
-The SDK returned **HTTP 401 unauthorized** for both GET and POST on `/v1/repos` at the configured gateway. Iterating `repos.list()` and calling `listPage` both made real requests. Calling `list()` alone returns an async iterator. The disk API still worked. No hosted repository was created. There are no hosted create, commit, LFS push, clone or fork measurements. No scoped Git credentials were issued.
+Gateway `https://8080-agrhm3jtjb5dtdezgyk43ml5ei.prod-aws-us-east-1-green.archil.app` returned 200 for the repository list. The SDK uses a dedicated proxy client in the prepared workspace. Local Git clone and ls-remote failed authentication with scoped credentials. The same read credentials worked from the existing hub sandbox. Its unauthenticated Git API request returned 401. The sandbox ran a temporary checkout with scoped write access for the push and a separate read-only clone.
 
-A separate single run used a temporary local bare repository and a file remote. Git LFS 3.6.1 was extracted inside the project. The Signal Mini file from Archil Disk matched the pinned SHA-256 before upload and after cloning. Source download, hashing and staging were outside the timers.
+| Hosted operation | Signal Mini | Diamonds |
+| --- | ---: | ---: |
+| Create repository | 3,803 ms | 1,595 ms |
+| Initial commit via API | 870 ms | 1,156 ms |
+| Push 267,832,558 bytes via Git LFS | 1,373 ms | — |
+| Clone including LFS checkout | 2,488 ms | — |
+| Hosted `repo.fork` | 6,082 ms | — |
 
-| Local operation | Elapsed |
-| --- | ---: |
-| Initialize bare repository | 99 ms |
-| Commit staged pointer and attributes | 302 ms |
-| Push including 267,832,558 bytes via LFS | 504 ms |
-| Clone and materialize weights | 4,956 ms |
+These are single observations from December 14, 2026. Create and commit include the operator hub calls and catalog updates. The Signal Mini API commit contains the card, license and tokenizer files. The push timer starts after staging and committing the weights. Clone includes local LFS setup and pull. Both Git timers exclude credential minting and the final checksum. Fork measures the SDK call alone.
 
-All eight tests passed with `node --test test/*.test.js`. The Vite production build passed and the public hub was redeployed at the same URL. Curl returned 200 for health, Signal Mini page, tree, commits and card, and Diamonds and Mood Meter trees. Anonymous repository creation, direct source upload and Space shutdown returned 403. All catalog entries were disk-backed. Curl verified the clone command on a local hosted fixture only. Tests use a local Git LFS remote and simulated SDK responses. Run `node scripts/seed-hosted.js` after gateway authentication is restored.
+* [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-hosted) and [its fork](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-hosted-fork) shared head `0178cdb6cc012adbca01ab2762912a0de83c698c`, two commits and matching seven-entry trees. The LFS pointer, resolved API blob, clone and public download matched SHA-256 `7c3919835e442510166d267fe7cbe847e0c51cd26d9ba07b89a57b952b49b8aa`.
+* [Diamonds](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-diamonds-hosted) had one commit, a card and 53,940 CSV data rows. The hosted list contained only these three repos after removal of an empty test fixture. SDK tests now disable workspace proxy authentication and target an invalid hostname.
+* All eight Node tests and the Vite production build passed. `node scripts/deploy.js` refreshed the same public hub with read-only hosted snapshots. No Archil account key was installed. Curl verified health, the Archil Git label, credential-free clone commands, trees, history and cards for all three hosted pages. The weights HEAD response reported 267,832,558 bytes.
+* Anonymous repository creation, hosted upload and fork, disk source upload and Space shutdown returned 403. The disk-backed Signal Mini, Signal Branch, Diamonds and Mood Meter trees returned 200.
 
 ## Feature round · 2026-12-14
 
