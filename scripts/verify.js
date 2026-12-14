@@ -13,7 +13,41 @@ async function request(path, body) {
 }
 const api = async (path, body) => (await request("/api/repos" + path, body)).json();
 
+async function verifySpaces() {
+  const space = async (name, operation = "") =>
+    (await request("/api/spaces/" + name + operation, operation ? {} : undefined)).json();
+  async function count(url, query = "", expected) {
+    const response = await fetch(url + "/" + query, { signal: AbortSignal.timeout(10000) });
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /<title>Mood Meter<\/title>/);
+    if (expected) assert.ok(html.includes(`<h2>${expected}</h2>`));
+    return Number(html.match(/Predictions since launch: <strong>(\d+)/)[1]);
+  }
+
+  let original = await space("mood-meter");
+  if (original.status === "stopped") original = await space("mood-meter", "/up");
+  assert.equal(original.status, "running");
+  const before = await count(original.url, "?text=great%20amazing", "Positive · +2");
+  const copy = await space("mood-meter", "/duplicate");
+  try {
+    assert.notEqual(copy.url, original.url);
+    assert.equal((await space(copy.name)).status, "running");
+    assert.equal(await count(copy.url), before);
+    assert.equal(await count(copy.url, "?text=bad%20awful", "Negative · -2"), before + 1);
+    assert.equal(await count(original.url), before);
+    const { logs } = await (await request("/api/spaces/mood-meter/logs")).json();
+    assert.ok(logs.includes(`Prediction ${before}`));
+    console.log("Mood Meter startup", original.readyMs, "ms, duplicate", copy.readyMs, "ms, independent counters", before, before + 1);
+  } finally {
+    await space(copy.name, "/down");
+  }
+  assert.equal((await space(copy.name)).status, "stopped");
+  assert.equal((await space("mood-meter")).status, "running");
+}
+
 async function verify() {
+  if (process.argv.includes("--spaces-only")) return verifySpaces();
   assert.match(await (await request("/")).text(), /ArchilHub/);
   const repos = await api("");
   const original = repos.find(r => r.name === "hf-signal-mini");
@@ -80,7 +114,7 @@ async function verify() {
     assert.match(await preview.text(), /Negative · -2/);
     console.log("Serverless Space preview passed");
   }
-
+  await verifySpaces();
 }
 
 verify().catch(error => {

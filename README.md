@@ -13,7 +13,7 @@ node scripts/seed.js
 node src/server.js
 ```
 
-The workspace is already built and seeded. To restart just run `source devenv.sh && node src/server.js`. Open [ArchilHub](http://127.0.0.1:4500), fork [Signal Mini](http://127.0.0.1:4500/repo/hf-signal-mini), search [Diamonds](http://127.0.0.1:4500/repo/hf-diamonds) for Ideal, or try [Mood Meter](http://127.0.0.1:4500/repo/hf-mood-meter). Run `bash scripts/demo.sh` for a narrated walkthrough. It leaves a new model fork each run.
+The workspace is already built and seeded. To restart just run `source devenv.sh && node src/server.js`. Open [ArchilHub](http://127.0.0.1:4500), fork [Signal Mini](http://127.0.0.1:4500/repo/hf-signal-mini), search [Diamonds](http://127.0.0.1:4500/repo/hf-diamonds) for Ideal, or try [Mood Meter](http://127.0.0.1:4500/repo/hf-mood-meter). Run `bash scripts/demo.sh` for a narrated walkthrough. It leaves a new model fork each run, reuses or starts Mood Meter, and removes its temporary Space copy.
 
 ## Architecture
 
@@ -62,17 +62,21 @@ Run `ahub space dup mood-meter mood-copy` or click **Duplicate this Space**. Use
 
 ## Measurements
 
-Measured on 2026-12-14 in aws-us-east-1. The timer starts immediately before serverless checkpoint creation and stops when Archil returns the writable branch. It excludes disk lookup, initial transfer disk setup, data generation and verification.
+Measured on 2026-12-14 in aws-us-east-1. For model forks the timer starts immediately before serverless checkpoint creation and stops when Archil returns the writable branch. It excludes disk lookup, initial transfer disk setup, data generation and verification.
 
-| Archil copy-on-write fork | Weight bytes | Elapsed |
+| Archil operation | Weight bytes | Elapsed |
 | --- | ---: | ---: |
 | Signal Mini · DistilBERT (268 MB) | 267,832,558 | 239 ms |
 | [Random weights](http://127.0.0.1:4500/repo/hf-weights-2g) (2 GiB) | 2,147,483,648 | 238 ms |
+| Mood Meter Space cold start | — | 4,646 ms |
+| Mood Meter Space duplicate | — | 3,078 ms |
 
-These two observations differ by 1 ms across an eightfold increase in size. No file data is copied during fork creation. The CLI and web toast show this reference pair alongside each new disk fork's own time.
+Space times run from the create or fork call through the first successful public HTTPS GET. The duplicate inherited the original’s prediction count of 1. Scoring on the duplicate raised it to 2 while the original stayed at 1.
+
+The two model observations differ by 1 ms across an eightfold increase in size. No file data is copied during fork creation. The CLI and web toast show this reference pair alongside each new disk fork's own time.
 
 After seeding in disk mode, run `node scripts/benchmark.js` to repeat the comparison. The first run generates `model-00001-of-00001.safetensors` with `head -c 2G /dev/urandom` inside serverless exec and commits it on Archil. The file contains arbitrary bytes and cannot be loaded as a model. Subsequent runs reuse the source. Each run retains two new forks and checks both file sizes and Git blob IDs. Archil currently retains checkpoints and branches. See [STATUS.md](STATUS.md) for verification details.
 
 ## Limits
 
-This is a single-user local service without login or authorization. Keep it on loopback and use trusted repositories. Upload JSON is limited to 64 MiB including base64 overhead. Use the CLI for weights and allow RAM for file buffers. Disk mode stores both Git objects and downloadable files. Dataset previews cap files at 16 MiB and pages at 200 rows. There is no Parquet reader. Cards cap at 256 KiB and history shows 30 commits. Space apps must listen on PORT, serve a successful GET at / and supply their dependencies. Sandboxes have a 30-minute maximum lifetime. Use down to clear a stale reservation before restarting.
+This is a single-user local service without login or authorization. Keep it on loopback and use trusted repositories. Upload JSON is limited to 64 MiB including base64 overhead. Use the CLI for weights and allow RAM for file buffers. Disk mode stores both Git objects and downloadable files. Dataset previews cap files at 16 MiB and pages at 200 rows. There is no Parquet reader. Cards cap at 256 KiB and history shows 30 commits. Space apps must listen on PORT, serve a successful GET at / and supply their dependencies. New Spaces have a two-hour idle timeout and a 12-hour maximum lifetime. Public page views may not reset idle expiry. Use down to clear a stale reservation before restarting.

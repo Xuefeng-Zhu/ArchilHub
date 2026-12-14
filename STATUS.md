@@ -12,7 +12,7 @@
 * A separate Signal Mini fork took 261 ms. Its signed download matched the upstream SHA-256 for all 267,832,558 bytes. The original head and tree stayed unchanged. Forking that fork took 625 ms including mounting the source branch. Writing different contents at the same path on parent and child produced distinct signed downloads. Repeated verification passed.
 * Migrated hf-signal-lab and hf-signal-1797273031 with their original heads intact. Repeating migration skipped both. The experiment note remained readable.
 * The CLI forked Diamonds in 251 ms, read the first row from the fork and cloned its bundle at the expected commit. The API checked 53,940 rows, 21,551 Ideal matches and a maximum price of 18,823. The second verification run fetched page two in 1,280 ms.
-* The production web build passed and the server served the app. The serverless Mood Meter preview returned a negative score for “bad awful”. Simulated tests passed for Space capacity, duplication, ownership and cleanup. No live sandbox was created or modified.
+* The production web build passed and the server served the app. The serverless Mood Meter preview returned a negative score for “bad awful”. Simulated tests passed for Space capacity, duplication, ownership and cleanup.
 
 ## Reproduce
 
@@ -25,14 +25,18 @@ node scripts/benchmark.js
 NO_PROXY=127.0.0.1 node scripts/verify.js
 ```
 
-The benchmark retains two new branches per run. Verification reuses hf-signal-branch and hf-signal-child, updates their test notes and increments download counters. It checks the large fork when present. It never calls the sandbox API.
+The benchmark retains two new branches per run. Verification reuses hf-signal-branch and hf-signal-child, updates their test notes and increments download counters. It checks the large fork when present. It starts or reuses Mood Meter, makes predictions, checks the fork and deletes its temporary copy. Run with `--spaces-only` for just the live checks. Avoid concurrent predictions during the counter test.
 
 ## Remaining live checks
 
-Browser interaction was not automated. Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs-archil/hub-probe.md). Hosted Git and live sandbox operations remain unverified.
+Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs-archil/hub-probe.md). Hosted Git remains unverified.
 
 ## Live Mood Meter fork · 2026-12-14
 
 The disk-backed app at commit 5eb94afbfe served HTTPS 4,646 ms after create. “great amazing” scored Positive +2 and brought the in-memory prediction count to 1. A running sandbox fork took 2,701 ms to reach running and 3,078 ms from fork call to public HTTP 200. Its separate URL initially showed 1. “bad awful” scored Negative −2 on the copy and advanced it to 2 while the original stayed at 1. Only explicit text submissions increment the counter.
 
-Chromium showed Running, the live Mood Meter iframe and Prediction 1 in Logs. The browser used a Node fetch relay for the public iframe. Duplicate returned HTTP 201 and the toast reported 3.09 s live (2.69 s sandbox fork). Stop copy returned 200. Starting an already running Space returned 409. After removing both test copies, the account listed one ArchilHub sandbox, the original, with idle TTL 7,200 s and maximum TTL 43,200 s.
+Chromium showed Running, the live Mood Meter iframe and Prediction 1 in Logs. A second Chromium pass loaded the public iframe directly via the workspace proxy (HTTP 200). Duplicate returned HTTP 201 and the toast reported 3.09 s live (2.69 s sandbox fork). Stop copy returned 200. Starting an already running Space returned 409. After removing both test copies, the account listed one ArchilHub sandbox, the original, with idle TTL 7,200 s and maximum TTL 43,200 s.
+
+The full verification script passed, including the serverless preview and a 2,999 ms duplicate with counters 2 and 3. The Space portion of the demo reused the original and removed its 2,472 ms copy. A separate server with isolated local state and the same owner tested POST up (201), the public Mood Meter page and POST down (200) without interrupting the demo. All temporary sandboxes were removed.
+
+[Original Mood Meter](https://8080-agrhlz4vzf3uffxvw263qfeiqi.prod-aws-us-east-1-green.archil.app) was serving at handoff. The URL is temporary. After expiry, clear the old record with `ahub space down mood-meter` and launch again with `ahub space up mood-meter`.
