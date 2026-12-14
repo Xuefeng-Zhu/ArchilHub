@@ -30,3 +30,7 @@ The benchmark retains two new branches per run. Verification reuses hf-signal-br
 ## Remaining live checks
 
 Browser interaction was not automated. Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs-archil/hub-probe.md). Hosted Git and live sandbox operations remain unverified.
+
+## Live Mood Meter fork · 2026-12-14
+
+The disk-backed app at commit 5eb94afbfe served HTTPS 4,646 ms after create. “great amazing” scored Positive +2 and brought the in-memory prediction count to 1. A running sandbox fork took 2,701 ms to reach running and 3,078 ms from fork call to public HTTP 200. Its separate URL initially showed 1. “bad awful” scored Negative −2 on the copy and advanced it to 2 while the original stayed at 1. Only explicit text submissions increment the counter.
