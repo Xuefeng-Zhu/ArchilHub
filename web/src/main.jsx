@@ -1,3 +1,4 @@
+import { compareWeights, weights } from "./weights";
 import { forkTimings } from "../../src/fork-timings.js";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -84,13 +85,13 @@ function TypeIcon({ type }) {
 
 function Provenance({ fork }) {
   const { data } = useResource(fork.type === "model" && repoApi(fork.name, "/tree"));
-  const model = weight(data);
+  const bytes = data && weights(data).reduce((sum, file) => sum + file.size, 0);
   return <div className="provenance">
     <p className="flex flex-wrap items-center gap-2">
       <a href={repoUrl(fork.forkedFrom)}>{fork.forkedFrom}</a><ArrowRight />
       <a href={repoUrl(fork.name)}>{fork.branch || fork.name}</a>
     </p>
-    <p>{fork.expiresAt ? "Temporary Git ref" : fork.branch ? "Checkpoint + branch" : "Git fork"} <code>{fork.forkMs} ms</code> · {date.format(new Date(fork.createdAt))}{model && <code> · {fileSize(model.size)} weights</code>}</p>
+    <p>{fork.expiresAt ? "Temporary Git ref" : fork.branch ? "Checkpoint + branch" : "Git fork"} <code>{fork.forkMs} ms</code> · {date.format(new Date(fork.createdAt))}{!!bytes && <code> · {fileSize(bytes)} weights</code>}</p>
     {fork.checkpoint && <p>Checkpoint <code>{fork.checkpoint}</code></p>}
     <p className="font-mono text-xs">{forkTimings}</p>
   </div>;
@@ -389,21 +390,17 @@ function Space({ repo, toast }) {
 }
 
 const notePath = "notes/experiment.md";
-const weight = tree => tree?.find(entry => entry.type === "blob" && /[.](safetensors|bin|gguf)$/i.test(entry.name));
-
 function TreeEvidence({ name, refresh, report }) {
   const root = useResource(repoApi(name, "/tree?refresh=" + refresh));
   const hasNotes = root.data?.some(item => item.type === "tree" && item.name === "notes");
   const notes = useResource(hasNotes && repoApi(name, "/tree?path=notes&refresh=" + refresh));
   const note = notes.data?.find(item => item.path === notePath);
-  const model = weight(root.data);
+  const tree = root.data;
   const loaded = root.data && (!hasNotes || notes.data);
-  useEffect(() => { report(loaded ? { model, note } : null); }, [loaded, model, note, report]);
+  useEffect(() => { report(loaded ? { tree, note } : null); }, [loaded, tree, note, report]);
   return <div>
     <a href={repoUrl(name) + "?tab=commits"}>{name} history</a>
     {root.error || notes.error ? <Notice error>{root.error || notes.error}</Notice> : !loaded ? <p>Checking files…</p> : <>
-      <p>{model ? model.name + " · " + fileSize(model.size) : "No root weight file"}</p>
-      <code>{model?.oid}</code>
       <p>{note ? <a href={repoApi(name, "/download?path=" + notePath)}>{notePath}</a> : "No experiment note"}</p>
     </>}
   </div>;
@@ -430,7 +427,13 @@ function Comparison({ repo, toast }) {
       <TreeEvidence name={repo.forkedFrom} refresh={revision} report={setParent} />
       <TreeEvidence name={repo.name} refresh={revision} report={setChild} />
     </div>
-    {parent?.model?.oid && child?.model && <strong>{parent.model.oid === child.model.oid ? "Matching weight blob IDs" : "Weight blob IDs differ"}</strong>}
+    {parent && child && <div className="overflow-x-auto">
+      <table className="w-full text-left"><thead><tr><th>Weight file</th><th>Original</th><th>Fork</th><th>Status</th></tr></thead>
+        <tbody>{compareWeights(parent.tree, child.tree).map(({ path, original, fork, status }) =>
+          <tr key={path}><td>{path}</td>{[original, fork].map((oid, i) =>
+            <td key={i}><code title={oid}>{oid?.slice(0, 10) || "—"}</code></td>)}<td>{status}</td></tr>)}</tbody>
+      </table>
+    </div>}
     {child && !child.note && (!repo.publicDemo || repo.expiresAt) && <form className="fork-form" onSubmit={add}>
       <input name="note" aria-label="Experiment note" required pattern=".*\S.*" maxLength={500} placeholder="What will you try on this fork?" />
       <Button variant="default" disabled={busy}>Add experiment note</Button>
