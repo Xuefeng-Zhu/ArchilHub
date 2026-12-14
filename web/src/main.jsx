@@ -234,9 +234,10 @@ function Space({ repo, toast }) {
     setBusy(true);
     try {
       const result = await post(spaceApi(name, `/${operation}`));
-      if (operation === "duplicate") toast({ message: `Space duplicated in ${timing(result.computeMs)}. Live in ${timing(result.readyMs)}.`, href: result.url, label: "Open duplicate" });
+      if (operation === "duplicate") toast({ message: `Duplicate live in ${timing(result.readyMs)} (sandbox fork ${timing(result.computeMs)}).`, href: result.url, label: "Open duplicate" });
       else if (operation === "up") toast({ message: `Space live in ${timing(result.readyMs)}.`, href: result.url, label: "Open Space" });
       else toast({ message: "Space stopped." });
+      if (operation === "down" && name === repo.name) setLogs(null);
       refresh((value) => value + 1);
     } catch (cause) {
       toast({ message: cause.message, error: true });
