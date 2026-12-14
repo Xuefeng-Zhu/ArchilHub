@@ -1,3 +1,4 @@
+import { forkTimings } from "../../src/fork-timings.js";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
@@ -73,7 +74,7 @@ function TypeIcon({ type, size = 19 }) {
 
 function Widget({ fork }) {
   return <div className="hero-widget">
-    <div className="widget-heading"><GitFork size={17} /> {fork?.backend === "disk" ? "Git forks on Archil disk" : "Copy-on-write forks"}</div>
+    <div className="widget-heading"><GitFork size={17} /> Copy-on-write forks</div>
     <div className="widget-track"><span /><span /><span /></div>
     <div className="widget-footer">
       {fork ? <><strong>{timing(fork.forkMs)}</strong><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
@@ -98,7 +99,7 @@ function Catalog({ type, query }) {
   const { data: repos, error } = useResource("/api/repos");
   const matches = (repo) => [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
   const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && matches(repo));
-  const latestFork = (repos || []).find((repo) => Number.isFinite(repo.forkMs));
+  const latestFork = (repos || []).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
   return <main className="wrap">
     <section className="hero">
       <div className="hero-main">
@@ -293,7 +294,10 @@ function RepoPage({ name, toast }) {
     try {
       const result = await post(repoApi(repo.name, "/fork"), { name: new FormData(event.target).get("name") });
       setForking(false);
-      toast({ message: `${result.backend === "disk" ? "Git branch created on Archil disk" : "Archil Git repository forked"} in ${timing(result.forkMs)}.`, href: repoUrl(result.name), label: "View fork" });
+      const message = result.branch
+        ? `Archil copy-on-write branch created in ${timing(result.forkMs)}. ${forkTimings}`
+        : `Archil Git repository forked in ${timing(result.forkMs)}.`;
+      toast({ message, href: repoUrl(result.name), label: "View fork" });
     } catch (cause) {
       toast({ message: cause.message, error: true });
     } finally {

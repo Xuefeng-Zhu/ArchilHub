@@ -2,6 +2,7 @@
 import { stat, readdir, readFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { forkTimings } from "../src/fork-timings.js";
 import * as hub from "../src/hub.js";
 
 const help = `ArchilHub · models, datasets, and Spaces on Archil
@@ -81,7 +82,10 @@ async function main() {
     case "fork": {
       presence(args, 2);
       const repo = await hub.forkRepo(...args);
-      return console.log(`Forked ${repo.forkedFrom} → ${repo.name} in ${duration(repo.forkMs)} (${repo.backend === "hosted" ? "Archil Git fork" : "Archil disk Git ref"}).`);
+      const method = repo.branch ? "Archil copy-on-write branch" : "Archil Git fork";
+      console.log(`Forked ${repo.forkedFrom} → ${repo.name} in ${duration(repo.forkMs)} (${method}).`);
+      if (repo.branch) console.log(forkTimings);
+      return;
     }
     case "clone": {
       presence(args, 1, 2);
