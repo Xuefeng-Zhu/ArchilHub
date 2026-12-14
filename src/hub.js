@@ -331,15 +331,19 @@ async function checkedExec(sandbox, command, env, timeoutSeconds = 60) {
 }
 
 async function ready(sandbox, space, start) {
-  await checkedExec(sandbox, `for i in $(seq 1 30); do
-    if curl -fsS -o /dev/null http://127.0.0.1:${port}/; then exit 0; fi
-    sleep 1
-  done
-  exit 1`);
   const ports = await sandbox.listPorts();
   const host = ports.find((entry) => entry.port === port)?.hostname || await sandbox.exposePort(port);
-  Object.assign(space, { status: "running", url: `https://${host}`, readyMs: elapsed(start), updatedAt: now() });
-  return space;
+  const url = `https://${host}`;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: "manual" }).catch(() => null);
+    await response?.body?.cancel();
+    if (response?.ok) {
+      Object.assign(space, { status: "running", url, readyMs: elapsed(start), updatedAt: now() });
+      return space;
+    }
+    await delay(500);
+  }
+  throw fail("Public Space health check failed.", 502);
 }
 
 export function startSpace(input) {
@@ -353,7 +357,7 @@ export function startSpace(input) {
     const start = performance.now();
     const sb = await attachSandbox(current, space, start, () => archil.sandboxes.create({
       name: space.sandboxName, labels: { archilhub: current.owner },
-      baseImage: "node:24-bookworm", vcpuCount: 1, memSizeMiB: 1024, maxTtlSeconds: 1800,
+      baseImage: "node:24-bookworm", vcpuCount: 1, memSizeMiB: 1024, maxTtlSeconds: 43200, idleTtlSeconds: 7200,
     }, { wait: false }));
     try {
       if (repo.backend === "hosted") {
@@ -369,7 +373,7 @@ export function startSpace(input) {
           git -C /app remote remove origin`, { BUNDLE_URL: url }));
       }
       const command = 'cd /app && export PORT=8080 && if [ -f app.py ]; then exec python3 -u app.py; elif [ -f package.json ]; then exec npm start; else exec node app.js; fi';
-      await checkedExec(sb, `archil services create web --tcp-port ${port} -- bash -c ${quote(command)}`);
+      await checkedExec(sb, `archil-sandbox services create web --tcp-port ${port} -- bash -c ${quote(command)}`);
       return await ready(sb, space, start);
     } catch (error) {
       await cleanupFailed(current, space);
@@ -434,6 +438,6 @@ export async function spaceLogs(input) {
   const current = state();
   const sandbox = await findOwned(current.spaces[repoName(input)], current);
   if (sandbox?.status !== "running") throw fail("Start the Space to read its logs.", 409);
-  const result = await sandbox.exec("archil services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
+  const result = await sandbox.exec("archil-sandbox services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
   return result.stdout;
 }

@@ -1,6 +1,7 @@
 """A dependency-free sentiment playground for Archil Spaces."""
 import os
 import re
+from threading import Lock
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -9,11 +10,21 @@ POSITIVE = set("good love lovely loved like happy great amazing brilliant fun wo
 NEGATIVE = set("bad hate hated sad boring dull slow awful terrible worst annoying disappointed poor ugly".split())
 
 
+predictions = 0
+counter_lock = Lock()
+
+
 class Mood(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Keep user input out of request logs.
 
     def do_GET(self):
+        global predictions
+        with counter_lock:
+            if "text" in parse_qs(urlsplit(self.path).query, keep_blank_values=True):
+                predictions += 1
+                print(f"Prediction {predictions}", flush=True)
+            count = predictions
         text = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get(
             "text", ["Great acting, but a slow ending. I loved the music!"])[0][:500]
         words = re.findall("[a-z]+", text.lower())
@@ -34,8 +45,10 @@ class Mood(BaseHTTPRequestHandler):
         <textarea id="text" name="text" rows="3" maxlength="500">{escape(text)}</textarea>
         <button>Score sentiment</button></form>
         <h2>{mood} · {score:+d}</h2>{tags or 'No matching words.'}
+        <p>Predictions since launch: <strong>{count}</strong></p>
         <p><small>Simple word counts can miss sarcasm and negation.</small></p></html>""".encode()
         self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

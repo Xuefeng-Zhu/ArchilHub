@@ -11,7 +11,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   process.env.AHUB_DATA_DIR = dir;
   const hub = await import("../src/hub.js");
   const repo = { type: "space", name: "hf-app", backend: "hosted" };
-  await writeFile(join(dir, "state.json"), JSON.stringify({ owner: "test", repos: { "hf-app": repo }, spaces: {} }));
+  await writeFile(join(dir, "state.json"), JSON.stringify({ owner: "test", repos: { "hf-app": repo, "hf-other": { ...repo, name: "hf-other" } }, spaces: {} }));
   const owned = new Map();
   let others = 20;
   let failHealth = false;
@@ -29,6 +29,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   t.mock.method(archil.sandboxes, "list", async () => [...owned.values(), { status: "paused" }, { status: "stopped" }, ...Array(others).fill({ status: "running" })]);
   t.mock.method(archil.sandboxes, "get", async id => owned.get(id));
   t.mock.method(archil.sandboxes, "create", create);
+  t.mock.method(globalThis, "fetch", async () => new Response("OK"));
   t.mock.method(archil.git.repos, "get", async () => ({}));
   t.mock.method(archil.git.tokens, "credentials", async () => ({ remoteUrl: "https://example.invalid", env: {} }));
   await assert.rejects(hub.startSpace("app"), /capacity/);
@@ -48,7 +49,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
   for (const space of [copy, third, fourth]) await hub.stopSpace(space.name);
   failHealth = true;
-  await assert.rejects(hub.duplicateSpace("app", { allowSecond: true }), /health check/);
+  await assert.rejects(hub.startSpace("other"), /health check/);
   assert.equal(owned.size, 1);
   owned.get(original.sandboxId).labels.archilhub = "different";
   await assert.rejects(hub.duplicateSpace("app"), /ownership/);
