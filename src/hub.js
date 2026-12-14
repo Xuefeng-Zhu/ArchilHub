@@ -245,7 +245,7 @@ export async function sandboxCapacity(current = state()) {
   }
   const active = sandboxes.filter(s => !inactive.has(s.status)).length;
   const cap = limit("ARCHILHUB_SANDBOX_CAP", 20);
-  const maxSpaces = limit("ARCHILHUB_MAX_SPACES", 4);
+  const maxSpaces = limit("ARCHILHUB_MAX_SPACES", 10);
   return { total: sandboxes.length, active, cap, owned: names.size, maxSpaces };
 }
 

@@ -20,7 +20,7 @@ const help = `ArchilHub · models, datasets, and Spaces on Archil
   ahub space status <space>
   ahub space logs <space>
 
-Limits: ARCHILHUB_SANDBOX_CAP (20 active), ARCHILHUB_MAX_SPACES (4 owned).`;
+Limits: ARCHILHUB_SANDBOX_CAP (20 active), ARCHILHUB_MAX_SPACES (10 owned).`;
 
 const duration = (ms) => `${ms} ms (${(ms / 1000).toFixed(2)} s)`;
 const size = (bytes) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(2)} MiB` :

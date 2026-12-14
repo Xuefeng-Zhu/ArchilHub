@@ -5,3 +5,4 @@ web/node_modules
 switch-astra.sh
 switch.log
 web/dist/
+wait-run3.sh

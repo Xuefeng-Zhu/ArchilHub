@@ -57,7 +57,7 @@ ahub space down mood-meter
 
 Names get an automatic `hf-` prefix. Upload accepts multiple files and directories. Use `ahub push my-copy ./checkout` for hosted Git. Use `ahub --help` for more options.
 
-Run `ahub space dup mood-meter mood-copy` or click **Duplicate this Space**. Use `ahub space down mood-copy` to delete the copy and retain the repo. The CLI and server check account activity (`ARCHILHUB_SANDBOX_CAP`, default 20) and owned Spaces (`ARCHILHUB_MAX_SPACES`, default 4). The legacy `--allow-second` flag is accepted and ignored. Operations require the saved sandbox name and matching ArchilHub owner label.
+Run `ahub space dup mood-meter mood-copy` or click **Duplicate this Space**. Use `ahub space down mood-copy` to delete the copy and retain the repo. The CLI and server check account activity (`ARCHILHUB_SANDBOX_CAP`, default 20) and owned Spaces (`ARCHILHUB_MAX_SPACES`, default 10). The legacy `--allow-second` flag is accepted and ignored. Operations require the saved sandbox name and matching ArchilHub owner label.
 
 
 ## Measurements
