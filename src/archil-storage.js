@@ -1,3 +1,4 @@
+import * as demo from "./demo-git.js";
 import { Archil } from "disk";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -45,7 +46,7 @@ async function withTemp(fn) {
   }
 }
 
-const ref = (repo) => `refs/heads/${repo.gitRef || repo.name}`;
+const ref = (repo) => `refs/heads/${demo.mounted ? repo.name : repo.gitRef || repo.name}`;
 const gitDir = "git -c user.name=ArchilHub -c user.email=hub@archilhub.local --git-dir=hub.git";
 const diskKey = (oid) => `files/${oid}`;
 const getDisk = (repo) => archil.disks.get(repo.diskId);
@@ -193,6 +194,12 @@ printf '%s' "$commit"`;
   return { commit: (await diskExec(repo, command)).trim() };
 }
 
+// Import only branch objects missing from the read-only root mount.
+export async function branchPack(repo, base) {
+  return diskExec(repo, `set -e
+printf '%s\\n' ${quote(repo.head)} ${quote("^" + base)} | ${gitDir} pack-objects --stdout --revs | base64 -w0`);
+}
+
 export async function treeStorage(repo, folder = "") {
   if (repo.backend === "hosted") {
     try {
@@ -203,8 +210,10 @@ export async function treeStorage(repo, folder = "") {
     }
   }
   const treeish = `${ref(repo)}${folder ? `:${folder}` : ""}`;
-  const output = await diskExec(repo, `if ${gitDir} cat-file -e ${quote(treeish)} 2>/dev/null; then ${gitDir} ls-tree -z -l ${quote(treeish)} | base64 -w0; fi`);
-  return Buffer.from(output.trim(), "base64").toString().split("\0").filter(Boolean).map((line) => {
+  const output = demo.mounted
+    ? await demo.query("ls-tree", "-z", "-l", treeish)
+    : Buffer.from(await diskExec(repo, `if ${gitDir} cat-file -e ${quote(treeish)} 2>/dev/null; then ${gitDir} ls-tree -z -l ${quote(treeish)} | base64 -w0; fi`), "base64");
+  return output.toString().split("\0").filter(Boolean).map((line) => {
     const tab = line.indexOf("\t");
     const [mode, kind, oid, size] = line.slice(0, tab).split(/\s+/);
     const name = line.slice(tab + 1);
@@ -226,8 +235,10 @@ export async function logStorage(repo) {
     }
   }
   const format = "%H%x00%an%x00%aI%x00%B%x00";
-  const output = await diskExec(repo, `if ${gitDir} rev-parse --verify ${quote(ref(repo))} >/dev/null 2>&1; then ${gitDir} log -30 --format=${quote(format)} ${quote(ref(repo))} | base64 -w0; fi`);
-  const fields = Buffer.from(output.trim(), "base64").toString().split("\0");
+  const output = demo.mounted
+    ? await demo.query("log", "-30", "--format=" + format, ref(repo))
+    : Buffer.from(await diskExec(repo, `if ${gitDir} rev-parse --verify ${quote(ref(repo))} >/dev/null 2>&1; then ${gitDir} log -30 --format=${quote(format)} ${quote(ref(repo))} | base64 -w0; fi`), "base64");
+  const fields = output.toString().split("\0");
   const commits = [];
   for (let index = 0; index + 4 < fields.length; index += 4) {
     const [oid, author, date, message] = fields.slice(index, index + 4);
@@ -253,6 +264,7 @@ printf '%s' "$oid"`);
 }
 
 export async function readStorage(repo, path) {
+  if (demo.mounted) return demo.query("cat-file", "blob", `${ref(repo)}:${path}`);
   if (repo.backend === "hosted") return Buffer.from(await (await getRepo(repo)).blob(repo.defaultBranch, path, { lfs: "resolve" }));
   const { disk, key } = await diskFile(repo, path);
   try {
@@ -263,6 +275,7 @@ export async function readStorage(repo, path) {
 }
 
 export async function downloadStorage(repo, path) {
+  if (demo.mounted) return demo.blob(repo, path);
   if (repo.backend === "hosted") {
     return { stream: await (await getRepo(repo)).blobStream(repo.defaultBranch, path, { lfs: "resolve" }) };
   }

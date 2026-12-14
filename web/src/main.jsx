@@ -253,10 +253,10 @@ function Space({ repo, toast }) {
     <div className="panel-heading space-toolbar">
       <span className="space-status"><i className={running ? "live" : ""} /> {data.status}</span>
       {running && <a className="button" href={data.url} target="_blank" rel="noreferrer">Open app <ArrowUpRight size={17} /></a>}
-      {hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> Stop Space</button>
-        : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>}
-      {running && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
-      {running && <button className="button" disabled={busy} onClick={async () => {
+      {!data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> Stop Space</button>
+        : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>)}
+      {running && data.canDuplicate && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
+      {running && !data.publicDemo && <button className="button" disabled={busy} onClick={async () => {
         try { setLogs((await request(spaceApi(repo.name, "/logs"))).logs || "No service output yet."); }
         catch (cause) { toast({ message: cause.message, error: true }); }
       }}><Terminal size={17} /> Logs</button>}
@@ -270,7 +270,7 @@ function Space({ repo, toast }) {
     {data.duplicates?.map((copy) => <div key={copy.name} className="file-row">
       <span><GitFork size={17} /> {copy.name}</span>
       {copy.url && <a href={copy.url} target="_blank" rel="noreferrer">Open <ArrowUpRight size={15} /></a>}
-      <button className="button" disabled={busy} onClick={() => action(copy.name, "down")}>Stop copy</button>
+      {!data.publicDemo && <button className="button" disabled={busy} onClick={() => action(copy.name, "down")}>Stop copy</button>}
     </div>)}
     {logs !== null && <pre className="logs">{logs}</pre>}
   </section>;
@@ -295,7 +295,7 @@ function RepoPage({ name, toast }) {
     try {
       const result = await post(repoApi(repo.name, "/fork"), { name: new FormData(event.target).get("name") });
       setForking(false);
-      const message = result.branch
+      const message = result.expiresAt ? `Temporary Git fork created in ${timing(result.forkMs)}. Expires in two hours.` : result.branch
         ? `Archil copy-on-write branch created in ${timing(result.forkMs)}. ${forkTimings}`
         : `Archil Git repository forked in ${timing(result.forkMs)}.`;
       toast({ message, href: repoUrl(result.name), label: "View fork" });

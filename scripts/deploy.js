@@ -1,0 +1,168 @@
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { archil, branchPack } from "../src/archil-storage.js";
+import { sandboxCapacity } from "../src/hub.js";
+
+const name = "archilhub-web";
+const record = ".hf-data/deploy.json";
+const load = path => JSON.parse(readFileSync(path, "utf8"));
+
+async function provision(state, deployment) {
+  const labels = { archilhub: state.owner };
+  const save = () => writeFileSync(record, JSON.stringify(deployment, null, 2) + "\n", { mode: 0o600 });
+  let sb = (await archil.sandboxes.list({ name, labels })).find(s => s.name === name && s.status !== "deleted");
+  if (!sb) {
+    if (deployment.sandboxId) throw Error("Recorded sandbox unavailable");
+    const { active, cap, owned, maxSpaces } = await sandboxCapacity(state);
+    if (active >= cap || owned >= maxSpaces) throw Error("Sandbox limit reached");
+    sb = await archil.sandboxes.create({ name, labels, baseImage: "node:24-bookworm",
+      vcpuCount: 1, memSizeMiB: 1024, maxTtlSeconds: 86400, idleTtlSeconds: 86400 });
+  }
+  function verify() {
+    if (sb.name !== name || sb.labels?.archilhub !== state.owner ||
+        (deployment.sandboxId && deployment.sandboxId !== sb.id)) throw Error("Sandbox identity mismatch");
+  }
+  verify();
+  deployment.sandboxId = sb.id;
+  save();
+  if (sb.status === "paused") sb = await sb.resume();
+  if (sb.status === "stopped") sb = await sb.start();
+  verify();
+  if (sb.status !== "running") throw Error("Sandbox unavailable");
+  const mounts = [...new Set(Object.values(state.repos).map(repo => repo.diskId))]
+    .map(disk => ({ disk, readOnly: true, path: "/mnt/" + disk }));
+  if (mounts.some(m => !sb.mounts.some(s => s.diskId === m.disk && s.path === m.path && s.readOnly))) {
+    await sb.stop();
+    await sb.start({ mounts });
+    verify();
+  }
+  if (!deployment.tokenId) {
+    console.log("Creating dedicated deployment token");
+    const credentials = await archil.tokens.create({ name: "archilhub-web-deploy" }).catch(error => {
+      if (error.status !== 401) throw error;
+      console.warn("Token API returned 401. Deploying with read-only mounts and Space duplication disabled.");
+    });
+    if (!credentials) return { sb, save };
+    const { id, token } = credentials;
+    if (!id || !token) throw Error("Missing token metadata");
+    deployment.tokenId = id;
+    save();
+    const result = await sb.exec('set -eu; umask 077; mkdir -p /srv/hub; printf "ARCHIL_API_KEY=%s\\n" "$KEY" > /srv/hub/.env; chmod 600 /srv/hub/.env', { env: { KEY: token } });
+    if (result.exitCode !== 0) {
+      await archil.tokens.delete(id);
+      delete deployment.tokenId;
+      save();
+      throw Error("Secret installation failed");
+    }
+  }
+  return { sb, save };
+}
+
+function checkCatalog(state) {
+  const fields = new Set(("repos spaces owner transferDiskId backend id diskId defaultBranch name type title description task createdAt updatedAt likes downloads head forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
+  const validName = /^hf-[a-z0-9-]+$/;
+  JSON.stringify(state, (key, value) => {
+    if (key && !fields.has(key) && !validName.test(key)) throw Error("Unexpected catalog field");
+    if (typeof value === "string" && (/bearer |password|secret|token|key-|[a-z0-9_+/=-]{48,}/i.test(value) && key !== "url" ||
+        value.includes(process.env.ARCHIL_API_KEY || "\0"))) throw Error("Possible catalog credential");
+    if (key === "url" && !/^https:\/\/[a-z0-9.-]+\.archil\.app$/.test(value)) throw Error("Unexpected Space URL");
+    return value;
+  });
+  if (!/^[a-f0-9-]{36}$/.test(state.owner)) throw Error("Invalid owner");
+  for (const [key, repo] of Object.entries(state.repos)) {
+    if (!validName.test(key) || key !== repo.name || !/^dsk-[a-f0-9]+$/.test(repo.diskId) ||
+        repo.backend !== "disk" || !/^[a-f0-9]{40}$/.test(repo.head)) throw Error("Invalid disk repository");
+  }
+}
+
+export async function deploy() {
+  process.chdir(fileURLToPath(new URL("../", import.meta.url)));
+  const state = load(".hf-data/state.json");
+  checkCatalog(state);
+  const deployment = existsSync(record) ? load(record) : {};
+  const { sb, save } = await provision(state, deployment);
+  const owned = await archil.sandboxes.list({ labels: { archilhub: state.owner } });
+  for (const space of Object.values(state.spaces)) {
+    if (!space.sandboxId) continue;
+    const sandbox = owned.find(s => s.id === space.sandboxId && s.labels?.archilhub === state.owner);
+    if (!sandbox || sandbox.name !== space.sandboxName || !sandbox.name.startsWith("hf-")) throw Error("Invalid Space owner");
+    space.status = sandbox.status;
+  }
+  async function run(command, env) {
+    const result = await sb.exec("set -eu; umask 077; mkdir -p /srv/hub; cd /srv/hub; " + command, { env, timeoutSeconds: 180 });
+    if (result.exitCode !== 0) throw Error("Sandbox command failed");
+    return result.stdout.trim();
+  }
+  async function upload(data, path) {
+    const encoded = data.toString("base64");
+    for (let i = 0; i < encoded.length; i += 96000) {
+      await run(`printf %s "$DATA" | base64 -d ${i ? ">>" : ">"} ${path}`, { DATA: encoded.slice(i, i + 96000) });
+    }
+  }
+  if (deployment.tokenId) await run('test "$(stat -c %a .env)" = 600 && grep -q "^ARCHIL_API_KEY=." .env || exit 1');
+  console.log("Building and uploading hub");
+  execFileSync("npm", ["--prefix", "web", "run", "build"], { stdio: "inherit" });
+  await upload(execFileSync("tar", ["czf", "-", "package.json", "package-lock.json", "src", "web/dist", "scripts/app.py"]), "app.tar.gz");
+  console.log("Installing dependencies in sandbox");
+  await run("rm -rf staging; mkdir staging; tar xzf app.tar.gz -C staging; cd staging; npm ci --omit=dev --ignore-scripts --no-audit --no-fund");
+  const repos = Object.values(state.repos);
+  const paths = [...new Set(repos.map(repo => "/mnt/" + repo.diskId + "/hub.git/objects"))];
+  await run(`git init -q --bare catalog.git; printf '%s\\n' ${paths.join(" ")} > catalog.git/objects/info/alternates`);
+  console.log("Checking Git objects");
+  const available = new Set((await run(`for oid in ${repos.map(r => r.head).join(" ")}; do
+    if git --git-dir=catalog.git cat-file -e "$oid"; then echo "$oid"; fi
+  done`)).split("\n"));
+  for (const repo of repos) {
+    if (available.has(repo.head)) continue;
+    const base = repos.find(r => !r.branch && r.diskId === repo.diskId);
+    if (!base || !repo.branch) throw Error("Missing root commit");
+    const pack = Buffer.from(await branchPack(repo, base.head), "base64");
+    await upload(pack, "branch.pack");
+    await run("git --git-dir=catalog.git index-pack --stdin < branch.pack; rm branch.pack");
+    available.add(repo.head);
+  }
+  await upload(Buffer.from(JSON.stringify(state)), "seed.json");
+  console.log("Starting supervised service");
+  const refs = repos.map(r => `git --git-dir=catalog.git update-ref refs/heads/${r.name} ${r.head}`).join("\n");
+  const key = deployment.tokenId ? "--env-file=/srv/hub/.env" : "";
+  await run(`mkdir -p data
+    ${refs}
+    if archil-sandbox services get hub >/dev/null 2>&1; then archil-sandbox services stop hub; fi
+    node --input-type=module -e '
+      import fs from "node:fs";
+      const read = path => JSON.parse(fs.readFileSync(path));
+      const seed = read("seed.json");
+      const file = "data/state.json";
+      if (fs.existsSync(file)) {
+        const old = read(file);
+        if (old.owner !== seed.owner) process.exit(1);
+        seed.forkTimes = old.forkTimes;
+        for (const [name, repo] of Object.entries(old.repos)) {
+          if (repo.expiresAt) seed.repos[name] = repo;
+          else if (seed.repos[name]) Object.assign(seed.repos[name], { likes: repo.likes, downloads: repo.downloads });
+        }
+        for (const [name, space] of Object.entries(old.spaces)) {
+          if (space.expiresAt) seed.spaces[name] = space;
+        }
+      }
+      fs.writeFileSync(file + ".tmp", JSON.stringify(seed));
+      fs.renameSync(file + ".tmp", file);
+    '
+    rmdir data/write.lock 2>/dev/null || true
+    rm -rf previous
+    if [ -d app ]; then mv app previous; fi
+    mv staging app
+    if archil-sandbox services get hub >/dev/null 2>&1; then archil-sandbox services delete hub; fi
+    archil-sandbox services create hub --tcp-port 4500 --dir /srv/hub/app --env ARCHILHUB_PUBLIC=1 --env ARCHILHUB_MAX_SPACES=10 --env AHUB_HOST=0.0.0.0 --env AHUB_DATA_DIR=/srv/hub/data --env AHUB_GIT_DIR=/srv/hub/catalog.git -- node ${key} src/server.js`);
+  const hostname = (await sb.listPorts()).find(p => p.port === 4500)?.hostname || await sb.exposePort(4500);
+  deployment.url = "https://" + hostname;
+  save();
+  console.log(deployment.url);
+  execFileSync("curl", ["-fsS", "--retry", "6", "--retry-all-errors", "--max-time", "15", deployment.url + "/api/health"]);
+}
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) deploy().catch(e => {
+  console.error("Deployment failed", e.status || e.name, e.code || "");
+  process.exitCode = 1;
+});

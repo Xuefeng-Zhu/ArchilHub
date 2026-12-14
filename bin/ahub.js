@@ -7,6 +7,7 @@ import * as hub from "../src/hub.js";
 
 const help = `ArchilHub · models, datasets, and Spaces on Archil
 
+  ahub deploy
   ahub repo create <model|dataset|space> <name>
   ahub upload <repo> <path...> [-m <message>]
   ahub ls <repo> [directory]
@@ -54,6 +55,9 @@ async function main() {
   });
   if (values.help || !command) return console.log(help);
   switch (command) {
+    case "deploy":
+      presence(args, 0);
+      return (await import("../scripts/deploy.js")).deploy();
     case "repo": {
       presence(args, 3);
       if (args[0] !== "create") throw new Error("Use ahub repo create.");
@@ -135,6 +139,7 @@ async function main() {
 }
 
 main().catch((error) => {
+  if (process.argv[2] === "deploy") { console.error("Deployment failed", error.status || error.name); process.exitCode = 1; return; }
   const detail = error.constructor === Error ? error.message : error.code || error.name;
   console.error(`ahub: ${detail}`);
   process.exitCode = 1;

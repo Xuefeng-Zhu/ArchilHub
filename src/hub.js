@@ -1,3 +1,4 @@
+import * as demo from "./demo-git.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
@@ -9,6 +10,8 @@ import {
 } from "./archil-storage.js";
 import { datasetPage, parseDataset } from "./dataset.js";
 
+export const isPublic = process.env.ARCHILHUB_PUBLIC === "1";
+export const canDuplicate = !isPublic || Boolean(process.env.ARCHIL_API_KEY);
 const dir = resolve(process.env.AHUB_DATA_DIR || ".hf-data");
 const stateFile = resolve(dir, "state.json");
 const lock = resolve(dir, "write.lock");
@@ -179,15 +182,27 @@ export function migrateFork(input) {
 }
 
 export function forkRepo(input, newName) {
-  const name = repoName(newName);
+  let name = repoName(newName);
+  if (isPublic) name = `hf-public-${randomUUID().slice(0, 8)}-${name.slice(3, 32).replace(/-+$/, "")}`;
   return change(async (current) => {
     const source = lookup(input, current);
     if (current.repos[name]) throw fail("Repository already exists.", 409);
-    const storage = await forkWithTransferDisk(current, source, name);
+    if (isPublic) {
+      if (!demo.mounted) throw fail("Demo storage unavailable.", 503);
+      current.forkTimes = (current.forkTimes || []).filter(t => t > Date.now() - 3600000);
+      if (current.forkTimes.length >= 20) throw fail("Public fork limit reached. Try again later.", 429);
+      current.forkTimes.push(Date.now());
+    }
+    const storage = isPublic ? await demo.fork(source, name) : await forkWithTransferDisk(current, source, name);
     const fork = {
       ...source, ...storage, name, title: name, forkedFrom: source.name,
       createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
     };
+    if (isPublic) {
+      delete fork.branch;
+      delete fork.checkpoint;
+      fork.expiresAt = Date.now() + 7200000;
+    }
     current.repos[name] = fork;
     return fork;
   });
@@ -256,7 +271,7 @@ async function capacity(current) {
 }
 
 function verifyOwner(sandbox, space, current) {
-  if (!current.owner || sandbox.labels?.archilhub !== current.owner || sandbox.name !== space.sandboxName) {
+  if (!sandbox.name?.startsWith("hf-") || !current.owner || sandbox.labels?.archilhub !== current.owner || sandbox.name !== space.sandboxName) {
     throw fail("Sandbox ownership could not be verified.", 409);
   }
 }
@@ -264,9 +279,13 @@ function verifyOwner(sandbox, space, current) {
 async function findOwned(space, current) {
   if (!space?.sandboxId && !space?.reserved) return null;
   try {
-    const sandbox = space.sandboxId
-      ? await archil.sandboxes.get(space.sandboxId)
-      : (await archil.sandboxes.list({ name: space.sandboxName, labels: { archilhub: current.owner } }))[0];
+    if (!space.sandboxName?.startsWith("hf-") || !current.owner) throw fail("Invalid Space.", 409);
+    const sandbox = (await archil.sandboxes.list({ name: space.sandboxName, labels: { archilhub: current.owner } }))
+      .find(s => space.sandboxId ? s.id === space.sandboxId : s.name === space.sandboxName);
+    if (!sandbox && space.sandboxId) {
+      const exists = (await archil.sandboxes.list()).some(s => s.id === space.sandboxId && s.status !== "deleted");
+      if (exists) throw fail("Sandbox ownership could not be verified.", 409);
+    }
     if (!sandbox || sandbox.status === "deleted") return null;
     verifyOwner(sandbox, space, current);
     return sandbox;
@@ -385,12 +404,13 @@ export function startSpace(input) {
 export function duplicateSpace(input, { name: requestedName } = {}) {
   return change(async (current) => {
     const source = current.spaces[repoName(input)];
+    if (isPublic && (!canDuplicate || source?.duplicatedFrom)) throw fail("Duplication unavailable.", 403);
     const original = await findOwned(source, current);
     if (original?.status !== "running") throw fail("Start the Space before duplicating it.", 409);
     const name = repoName(requestedName || `${source.name.slice(0, 32)}-copy-${randomUUID().slice(0, 6)}`);
     if (current.spaces[name] || current.repos[name]) throw fail("That name is already in use.", 409);
     await capacity(current);
-    const space = reserve(current, name, source.repo, { duplicatedFrom: source.name });
+    const space = reserve(current, name, source.repo, { duplicatedFrom: source.name, ...(isPublic && { expiresAt: Date.now() + 900000 }) });
     const start = performance.now();
     const fork = await attachSandbox(current, space, start, () => original.fork({
       name: space.sandboxName, labels: { archilhub: current.owner }, wait: false,
@@ -427,6 +447,7 @@ export async function spaceStatus(input) {
     if (lookup(name, current).type !== "space") throw fail("Choose a Space repository.");
     return { name, status: "stopped", duplicates: [] };
   }
+  if (!canDuplicate) return { ...space, duplicates: [] };
   const sandbox = await findOwned(space, current);
   const status = sandbox?.status || (space.sandboxId ? "missing" : space.status);
   const duplicates = Object.values(current.spaces).filter((entry) =>
@@ -440,4 +461,27 @@ export async function spaceLogs(input) {
   if (sandbox?.status !== "running") throw fail("Start the Space to read its logs.", 409);
   const result = await sandbox.exec("archil-sandbox services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
   return result.stdout;
+}
+
+export async function reapPublic(now = Date.now()) {
+  if (!isPublic) return;
+  const expired = item => item.expiresAt && item.expiresAt <= now;
+  const snapshot = state();
+  if (![...Object.values(snapshot.repos), ...Object.values(snapshot.spaces)].some(expired)) return;
+  await change(async current => {
+    for (const repo of Object.values(current.repos)) {
+      if (expired(repo) && repo.name.startsWith("hf-public-")) {
+        await demo.remove(repo);
+        delete current.repos[repo.name];
+        save(current);
+      }
+    }
+    for (const space of Object.values(current.spaces)) {
+      if (expired(space) && space.duplicatedFrom) {
+        await removeOwned(space, current);
+        delete current.spaces[space.name];
+        save(current);
+      }
+    }
+  });
 }

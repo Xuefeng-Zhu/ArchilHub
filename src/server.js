@@ -17,6 +17,12 @@ const badRequest = (message) => Object.assign(new Error(message), { status: 400 
 app.disable("x-powered-by");
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
+  if (hub.isPublic) {
+    const read = ["GET", "HEAD"].includes(req.method) && !/\/(logs|preview)\/?$/i.test(req.path);
+    const write = req.method === "POST" && (/^\/repos\/[^/]+\/(like|fork)$/.test(req.path) ||
+      (hub.canDuplicate && /^\/spaces\/[^/]+\/duplicate$/.test(req.path)));
+    if (!read && !write) return res.status(403).json({ error: "Disabled in the public demo." });
+  }
   const origin = req.get("origin");
   if (req.method !== "GET" && req.method !== "HEAD" && origin) {
     try {
@@ -26,7 +32,7 @@ app.use("/api", (req, res, next) => {
     }
   }
   next();
-}, express.json({ limit: "64mb" }), api);
+}, express.json({ limit: hub.isPublic ? "4kb" : "64mb" }), api);
 
 api.get("/health", (_req, res) => res.json({ ok: true }));
 api.get("/repos", route((req, res) => res.json(hub.listRepos({ type: req.query.type, query: req.query.q }))));
@@ -75,7 +81,7 @@ api.get("/repos/:name/dataset", route(async ({ params, query }, res) => {
 api.post("/repos/:name/like", route(async ({ params }, res) => res.json({ likes: await hub.likeRepo(params.name) })));
 api.post("/repos/:name/fork", route(async ({ params, body }, res) => res.status(201).json(await hub.forkRepo(params.name, body?.name))));
 
-api.get("/spaces/:name", route(async ({ params }, res) => res.json(await hub.spaceStatus(params.name))));
+api.get("/spaces/:name", route(async ({ params }, res) => res.json({ ...await hub.spaceStatus(params.name), publicDemo: hub.isPublic, canDuplicate: hub.canDuplicate })));
 api.get("/spaces/:name/preview", route(async ({ params, query }, res) => {
   res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox allow-forms");
   res.type("html").send(await previewMoodMeter(hub.getRepo(params.name), query.text));
@@ -110,4 +116,9 @@ app.use((error, _req, res, next) => {
   res.status(status).json({ error: errorMessage(error, status) });
 });
 
+if (hub.isPublic) {
+  const cleanup = () => hub.reapPublic().catch(() => console.error("Demo cleanup will retry."));
+  cleanup();
+  setInterval(cleanup, 30000).unref();
+}
 app.listen(port, host, () => console.log(`ArchilHub listening on http://${host}:${port}`));

@@ -2,6 +2,25 @@
 
 Browse and fork models, explore datasets, and run small web apps on Archil. The seeded hub includes a [DistilBERT sentiment checkpoint](https://huggingface.co/distilbert/distilbert-base-uncased-finetuned-sst-2-english), [53,940 diamond observations](https://github.com/mwaskom/seaborn-data/blob/master/diamonds.csv) and Mood Meter, a Python word scorer.
 
+## Live demo
+
+[Open ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) · [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini) · [Diamonds](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-diamonds) · [Mood Meter](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-mood-meter)
+
+Public forks share Git objects on read-only Archil mounts. Each gets a separate writable Git ref on the hub sandbox disk, prefixed with `hf-public-`. The demo accepts 20 forks per rolling hour across all visitors and removes them after two hours. Public uploads, repo creation and deletion, Space administration and logs are disabled. Mood Meter opens in its existing sandbox. **Live duplication is unavailable** because the Archil tokens API returned HTTP 401 during deployment.
+
+## Deploy
+
+From the project root, run the following commands with a seeded disk-backed catalog and installed local dependencies.
+
+```bash
+source devenv.sh
+node bin/ahub.js deploy
+```
+
+`ahub deploy` runs `scripts/deploy.js`. It checks the catalog, reuses the owner-labeled `archilhub-web` sandbox, builds the UI locally and installs dependencies from the lockfile inside the sandbox. The supervised `hub` service listens on port 4500 with `ARCHILHUB_PUBLIC=1`. Redeploying preserves temporary forks, quota history, counters and duplicate cleanup deadlines. The hub requests a 24-hour idle and session limit. Rerun deploy if Archil pauses it.
+
+The deployer requests a dedicated `archilhub-web-deploy` token and stores its ID alongside the sandbox ID and URL in ignored `.hf-data/deploy.json`. The key goes only to the sandbox through an exec environment variable and a mode 0600 file at `/srv/hub/.env`. On HTTP 401 it continues without a key and disables duplication. Rerun deploy with token creation access to enable it. With credentials, the hub counts all owned sandboxes including itself and Mood Meter toward the limit of ten. A cleanup task runs every 30 seconds and removes duplicates after 15 minutes.
+
 ## Quickstart
 
 Run from the project root in the supplied environment. Keep the patched root `node_modules/disk` intact. Do not reinstall root dependencies. The proxy supplies Archil authentication here.

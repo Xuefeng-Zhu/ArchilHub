@@ -1,5 +1,14 @@
 # Verification record · 2026-12-14
 
+## Public deployment · 2026-12-14
+
+[ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) runs on the owner-labeled `archilhub-web` sandbox. Verified the 86,400-second idle limit, four read-only mounts and a fresh sandbox install of disk 1.20.0. A second deploy preserved the URL and the test fork. After a cold stop/start the supervised service returned HTTP 200 at the same URL.
+
+* Public curl checks passed for the hub, repo pages, catalog, file trees, head commits and card responses across all 11 seed repos and the temporary fork. Signal Mini's README downloaded successfully. Diamonds returned 53,940 rows total and 21,551 matches for Ideal, with ten rows on page two. Mood Meter returned HTTP 200.
+* Forking Signal Mini returned HTTP 201. Temporary forks use independent Git refs in a bare repo with Archil object stores as alternates. This permits expiry without leaving permanent Archil disk branches. The deployment imported missing branch commits as Git packs.
+* Public create, upload, delete, Space up/down, logs and cross-origin fork requests returned HTTP 403. Both Node test suites passed, including the 21st fork rejection and expiry of real Git refs. Sandbox ownership, the ten-sandbox cap including the hub and original, and duplicate deletion after 15 minutes were tested with simulated sandboxes.
+* **Blocked** — Archil returned HTTP 401 for listing and creating API tokens. No deployment token was issued or recorded. The live service uses no account key. Public Space duplication returns HTTP 403 until a dedicated token can be provisioned. The original Space status comes from the deployed catalog in this mode.
+
 ## Live Archil checks
 
 | Source | Writable Archil branch | Weight bytes | Checkpoint + branch |
