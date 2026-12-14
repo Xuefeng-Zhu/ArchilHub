@@ -2,27 +2,31 @@
 
 ## Live Archil checks
 
-* The supplied proxy reached Archil disks, serverless execution, signed downloads and the sandbox inventory. The [initial probe](docs-archil/hub-probe.md) records the hosted Git configuration gap.
-* Created and populated disk repositories for Signal Mini, Diamonds and Mood Meter. Reran the seed script and confirmed it skipped existing content. The CLI listed files and cloned the initial small Signal Mini repository through an Archil bundle.
-* The 267,832,558-byte DistilBERT checkpoint forked in 830 ms using a Git ref on the same disk. The source and fork had identical blob IDs. A signed download from the fork matched the upstream SHA-256. Uploading notes to the fork left the source tree and head unchanged. The narrated demo repeated the fork in 786 ms.
-* Checked the built frontend entry point, API health, model card, history, nested files, download, pagination and stats. The warm Diamonds page took 582 ms. Searching for Ideal returned 21,551 of 53,940 rows. The maximum price was 18,823.
-* Mood Meter served positive and negative results from the committed Python file using Archil serverless execution. The narrated CLI demo reached the serverless fallback. Vite production build passed. Browser interaction was not automated.
+| Source | Writable Archil branch | Weight bytes | Checkpoint + branch |
+| --- | --- | ---: | ---: |
+| hf-signal-mini | hf-signal-mini-bench-1797273593672 | 267,832,558 | 239 ms |
+| hf-weights-2g | hf-weights-2g-bench-1797273594987 | 2,147,483,648 | 238 ms |
 
-## Remaining live checks
-
-* No workspace Git endpoint was provided. The SDK reported `not_configured` and the general API host did not serve Git. Hosted commits, LFS, HTTPS clone/push and hosted disk-branch forks remain unverified. Disk mode uses Git refs and serverless exec. No 2 GB benchmark was run.
-* The account repeatedly reported five active sandboxes and six total. The start guard refused the request before creation. No existing sandbox was changed. No live sandbox startup, exposed URL, logs or memory fork timing was obtained. The account must have a free active slot to start and at most four total immediately before duplication. Simulated tests covered both capacity checks, opt-in, ownership, cleanup on failure and removal of a duplicate.
+* The paired run in aws-us-east-1 checked file sizes and Git blob IDs after timing. The random file was generated and committed inside serverless exec. A separate serverless check rehashed all 2 GiB on the mounted fork and matched the Git blob ID. No 2 GiB upload or download passed through the proxy.
+* The SDK omits branch selection from serverless mount specs. A raw exec request with a nonexistent branch still listed root files. The default image supplied the CLI for explicit branch mounts and checkpoint creation. An initial mount probe left the branch hf-signal-cow on the Signal Mini disk. Archil does not support individual branch deletion.
+* A separate Signal Mini fork took 261 ms. Its signed download matched the upstream SHA-256 for all 267,832,558 bytes. The original head and tree stayed unchanged. Forking that fork took 625 ms including mounting the source branch. Writing different contents at the same path on parent and child produced distinct signed downloads. Repeated verification passed.
+* Migrated hf-signal-lab and hf-signal-1797273031 with their original heads intact. Repeating migration skipped both. The experiment note remained readable.
+* The CLI forked Diamonds in 251 ms, read the first row from the fork and cloned its bundle at the expected commit. The API checked 53,940 rows, 21,551 Ideal matches and a maximum price of 18,823. The second verification run fetched page two in 1,280 ms.
+* The production web build passed and the server served the app. The serverless Mood Meter preview returned a negative score for “bad awful”. Simulated tests passed for Space capacity, opt-in, ownership and cleanup. No live sandbox was created or modified.
 
 ## Reproduce
 
-With the server running, use a second shell from the same project root.
+After sourcing the environment and seeding the hub in disk mode, run the server and use a second shell from the same project root.
 
 ```bash
 source devenv.sh
 node --test test/spaces.test.js
-node scripts/probe.js
+node scripts/benchmark.js
 NO_PROXY=127.0.0.1 node scripts/verify.js
-DEMO_PAUSE=0 bash scripts/demo.sh
 ```
 
-Verification uses the seeded repos and reserves the name hf-signal-lab for its test fork. It downloads the checkpoint, increments the local download count and adds one experiment note on a fresh fork. When capacity permits, it starts Mood Meter, tests the public URL, conditionally duplicates it and removes the test sandboxes in cleanup. Run it with no existing ArchilHub Space active. The demo creates a separate timestamped fork and checks capacity independently.
+The benchmark retains two new branches per run. Verification reuses hf-signal-branch and hf-signal-child, updates their test notes and increments download counters. It checks the large fork when present. It never calls the sandbox API.
+
+## Remaining live checks
+
+Browser interaction was not automated. Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs-archil/hub-probe.md). Hosted Git and live sandbox operations remain unverified.

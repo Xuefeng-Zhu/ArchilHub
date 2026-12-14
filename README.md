@@ -32,7 +32,8 @@ ahub CLI ---------------------------------> hub.js --> .hf-data/state.json
 ```
 
 * **Repositories** use the hosted Git SDK when a workspace Git gateway is configured via `ARCHIL_GIT_URL` before creation. Small uploads use the commit API. Large uploads use Git and, when installed, Git LFS. Trees, history and blobs come from the read API. A hosted fork calls `repo.fork`. Clone and push pass temporary scoped credentials through the Git process environment.
-* **Disk mode** is the default here. Each original gets a bare Git repository on an Archil disk. Serverless Git creates commits and independent branch refs sharing immutable objects. Separate files keyed by blob ID allow signed downloads. A clone uses a temporary Git bundle and has no persistent remote. Use `ahub upload` to publish changes. Existing repositories keep their original backend.
+* **Disk forks** use [Archil checkpoints and writable branches](docs-archil/concepts_branches-and-checkpoints.md). Each original has a bare Git repository on a disk. A fork checkpoints the current mount and calls `createBranch`, passing the source branch for nested forks. The hub stores the disk ID, branch name, checkpoint and inherited Git ref. Each branch advances the same ref in its own filesystem. Run `node scripts/migrate-forks.js` once on older installations to snapshot existing ref-based forks and verify their heads.
+* **Branch access** uses the default serverless image and `archil mount --branch` with a fresh disk token revoked after the command. The installed SDK cannot select a branch for exec, object operations or shares. A separate transfer disk per hub stages uploads, signed downloads and temporary clone bundles. The mounted branch supplies the exported bytes and receives the uploaded files. A download can take time proportional to file size before the redirect. Clones have no persistent remote. Publish disk changes with `ahub upload`.
 * **Viewer** reads one CSV, JSONL or NDJSON file through Archil. Node parses and caches up to two files and calculates stats on the filtered rows. The web client receives one page at a time. Markdown cards support YAML front matter.
 * **Spaces** clone into a Node Bookworm sandbox, run Python or Node under Archil services, check port 8080 and expose it over HTTPS. Duplication forks the running sandbox and checks the new endpoint. When stopped, disk-backed Mood Meter can run one HTTP request per serverless execution. The preview checks the Git file against the shipped app's SHA-256 before execution.
 * **Local state** holds repository metadata, counters, fork timings and sandbox ownership. Keep the same working directory for the server and CLI or set the same absolute `AHUB_DATA_DIR` for both. Keep this directory private and preserve it across restarts.
@@ -60,15 +61,16 @@ Only start a sandbox when there is room. The project defaults to one. For a temp
 
 ## Measurements
 
-Observed on 2026-12-14 in aws-us-east-1. Fork timing covers the Archil serverless Git command round trip. The checkpoint was 267,832,558 bytes (255.43 MiB).
+Measured on 2026-12-14 in aws-us-east-1. The timer starts immediately before serverless checkpoint creation and stops when Archil returns the writable branch. It excludes disk lookup, initial transfer disk setup, data generation and verification.
 
-| Operation | Elapsed |
-| --- | ---: |
-| Signal Mini to Signal Lab, shared Git objects on Archil disk | 830 ms |
-| Same source, fresh fork during CLI demo | 786 ms |
-| Warm Diamonds API page with stats, page 2, two rows | 582 ms |
+| Archil copy-on-write fork | Weight bytes | Elapsed |
+| --- | ---: | ---: |
+| Signal Mini · DistilBERT (268 MB) | 267,832,558 | 239 ms |
+| [Random weights](http://127.0.0.1:4500/repo/hf-weights-2g) (2 GiB) | 2,147,483,648 | 238 ms |
 
-These are individual measurements. Hosted Git fork and sandbox duplication timings remain unmeasured. See [STATUS.md](STATUS.md) for the verification record.
+These two observations differ by 1 ms across an eightfold increase in size. No file data is copied during fork creation. The CLI and web toast show this reference pair alongside each new disk fork's own time.
+
+After seeding in disk mode, run `node scripts/benchmark.js` to repeat the comparison. The first run generates `model-00001-of-00001.safetensors` with `head -c 2G /dev/urandom` inside serverless exec and commits it on Archil. The file contains arbitrary bytes and cannot be loaded as a model. Subsequent runs reuse the source. Each run retains two new forks and checks both file sizes and Git blob IDs. Archil currently retains checkpoints and branches. See [STATUS.md](STATUS.md) for verification details.
 
 ## Limits
 
