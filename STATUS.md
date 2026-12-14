@@ -34,3 +34,5 @@ Browser interaction was not automated. Hosted Git requires a workspace gateway, 
 ## Live Mood Meter fork · 2026-12-14
 
 The disk-backed app at commit 5eb94afbfe served HTTPS 4,646 ms after create. “great amazing” scored Positive +2 and brought the in-memory prediction count to 1. A running sandbox fork took 2,701 ms to reach running and 3,078 ms from fork call to public HTTP 200. Its separate URL initially showed 1. “bad awful” scored Negative −2 on the copy and advanced it to 2 while the original stayed at 1. Only explicit text submissions increment the counter.
+
+Chromium showed Running, the live Mood Meter iframe and Prediction 1 in Logs. The browser used a Node fetch relay for the public iframe. Duplicate returned HTTP 201 and the toast reported 3.09 s live (2.69 s sandbox fork). Stop copy returned 200. Starting an already running Space returned 409. After removing both test copies, the account listed one ArchilHub sandbox, the original, with idle TTL 7,200 s and maximum TTL 43,200 s.
