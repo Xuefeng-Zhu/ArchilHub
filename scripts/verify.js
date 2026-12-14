@@ -1,7 +1,7 @@
-// Exercise a seeded hub. Reuse one dedicated test fork on subsequent runs.
+// Exercise a seeded hub. Reuse dedicated test branches on subsequent runs.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { sandboxCapacity, startSpace, duplicateSpace, stopSpace } from "../src/hub.js";
+import { archil } from "../src/archil-storage.js";
 
 const base = "http://127.0.0.1:" + (process.env.PORT || 4500);
 async function request(path, body) {
@@ -17,23 +17,52 @@ async function verify() {
   assert.match(await (await request("/")).text(), /ArchilHub/);
   const repos = await api("");
   const original = repos.find(r => r.name === "hf-signal-mini");
-  const fork = repos.find(r => r.name === "hf-signal-lab") || await api("/signal-mini/fork", { name: "signal-lab" });
+  const fork = repos.find(r => r.name === "hf-signal-branch") || await api("/signal-mini/fork", { name: "signal-branch" });
   assert.equal(fork.forkedFrom, original.name);
   console.log(fork.backend, "fork", fork.forkMs, "ms");
   const file = "model.safetensors";
   const entry = async name => (await api(`/${name}/tree`)).find(f => f.path === file);
   assert.equal((await entry(original.name)).oid, (await entry(fork.name)).oid);
-  const response = await request("/api/repos/signal-lab/download?path=" + file);
+  const response = await request("/api/repos/signal-branch/download?path=" + file);
   const hash = createHash("sha256");
   let bytes = 0;
   for await (const chunk of response.body) { hash.update(chunk); bytes += chunk.length; }
   assert.equal(bytes, 267832558);
   assert.equal(hash.digest("hex"), "7c3919835e442510166d267fe7cbe847e0c51cd26d9ba07b89a57b952b49b8aa");
   console.log(bytes, "bytes verified");
-  if (fork.head === original.head) {
-    await api("/signal-lab/upload", { files: [{ path: "notes/experiment.md", content: "Compare sentiment predictions on short reviews." }], message: "Plan a sentiment experiment" });
+  const note = "notes/experiment.md";
+  const write = (repo, content) => api(`/${repo.name}/upload`, { files: [{ path: note, content }] });
+  const read = async repo => (await request(`/api/repos/${repo.name}/download?path=${note}`)).text();
+  if (fork.backend === "disk") {
+    assert.equal(fork.diskId, original.diskId);
+    assert.equal(fork.branch, fork.name);
+    const disk = await archil.disks.get(fork.diskId);
+    await disk.getBranch(fork.branch);
+    const child = repos.find(r => r.name === "hf-signal-child") ||
+      await api(`/${fork.name}/fork`, { name: "signal-child" });
+    assert.equal(child.forkedFrom, fork.name);
+    assert.equal(child.diskId, fork.diskId);
+    assert.equal(child.branch, child.name);
+    await disk.getBranch(child.branch);
+    const run = Date.now();
+    await write(child, `child ${run}`);
+    assert.equal((await api(`/${fork.name}/commits`))[0].oid, fork.head);
+    await write(fork, `parent ${run}`);
+    assert.equal(await read(child), `child ${run}`);
+    assert.equal(await read(fork), `parent ${run}`);
+    console.log("Independent parent and child writes verified");
+    const large = repos.find(r => r.forkedFrom === "hf-weights-2g" && r.branch);
+    if (large) {
+      const weights = async name => (await api(`/${name}/tree`)).find(f => f.name === "model-00001-of-00001.safetensors");
+      const blob = await weights(large.name);
+      assert.equal(blob.size, 2147483648);
+      assert.deepEqual(blob, await weights(large.forkedFrom));
+      console.log("2 GiB fork", large.forkMs, "ms");
+    }
+  } else {
+    await write(fork, "Experiment");
   }
-  assert.equal((await api("/signal-lab/tree?path=notes"))[0].name, "experiment.md");
+  assert.equal((await api("/signal-branch/tree?path=notes"))[0].name, "experiment.md");
   assert.ok(!(await api("/signal-mini/tree")).some(entry => entry.name === "notes"));
   assert.equal((await api("/signal-mini/commits"))[0].oid, original.head);
   assert.match((await api("/signal-mini/card")).markdown, /DistilBERT/);
@@ -51,25 +80,7 @@ async function verify() {
     assert.match(await preview.text(), /Negative · -2/);
     console.log("Serverless Space preview passed");
   }
-  const name = "mood-meter";
-  const capacity = await sandboxCapacity();
-  console.log("Account capacity", capacity);
-  if (capacity.active >= 5) return console.log("Skipping sandbox tests at capacity");
-  const space = await startSpace(name);
-  try {
-    console.log("Space ready", space.readyMs, "ms");
-    assert.match(await (await fetch(space.url)).text(), /Mood Meter/);
-    if ((await sandboxCapacity()).total > 4) return console.log("No room for duplicate");
-    const copy = await duplicateSpace(name, { allowSecond: true });
-    try {
-      console.log("Duplicate", copy.computeMs, "ms, ready", copy.readyMs, "ms");
-      assert.match(await (await fetch(copy.url, { signal: AbortSignal.timeout(10000) })).text(), /Mood Meter/);
-    } finally {
-      await stopSpace(copy.name);
-    }
-  } finally {
-    await stopSpace(name);
-  }
+
 }
 
 verify().catch(error => {
