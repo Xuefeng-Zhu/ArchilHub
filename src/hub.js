@@ -11,7 +11,7 @@ import {
 import { datasetPage, parseDataset } from "./dataset.js";
 
 export const isPublic = process.env.ARCHILHUB_PUBLIC === "1";
-export const canDuplicate = !isPublic || Boolean(process.env.ARCHIL_API_KEY);
+export const canDuplicate = !isPublic;
 const dir = resolve(process.env.AHUB_DATA_DIR || ".hf-data");
 const stateFile = resolve(dir, "state.json");
 const lock = resolve(dir, "write.lock");
@@ -451,7 +451,7 @@ export async function spaceStatus(input) {
   const sandbox = await findOwned(space, current);
   const status = sandbox?.status || (space.sandboxId ? "missing" : space.status);
   const duplicates = Object.values(current.spaces).filter((entry) =>
-    entry.duplicatedFrom === name && (entry.sandboxId || entry.reserved)).map(({ name, status, url }) => ({ name, status, url }));
+    entry.duplicatedFrom === name && (entry.sandboxId || entry.reserved)).map(({ name, status, url, readyMs }) => ({ name, status, url, readyMs }));
   return { ...space, status, url: status === "running" ? space.url : undefined, duplicates };
 }
 

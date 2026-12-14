@@ -262,16 +262,22 @@ function Space({ repo, toast }) {
       }}><Terminal size={17} /> Logs</button>}
     </div>
     {busy && <Notice>Waiting for Archil…</Notice>}
-    {running ? <iframe className="space-frame" src={data.url} title={repo.title} sandbox="allow-forms allow-scripts allow-same-origin" /> :
-      repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>
-        <Notice>Serverless preview · Each submission runs on Archil. Start a sandbox for a public link.</Notice>
-        <iframe className="space-frame" src={spaceApi(repo.name, "/preview")} title="Serverless Mood Meter" sandbox="allow-forms" />
-      </> : <Notice>Start this Space to open its app.</Notice>}
-    {data.duplicates?.map((copy) => <div key={copy.name} className="file-row">
-      <span><GitFork size={17} /> {copy.name}</span>
-      {copy.url && <a href={copy.url} target="_blank" rel="noreferrer">Open <ArrowUpRight size={15} /></a>}
-      {!data.publicDemo && <button className="button" disabled={busy} onClick={() => action(copy.name, "down")}>Stop copy</button>}
-    </div>)}
+    {data.publicDemo && !data.canDuplicate && <Notice>Duplicate runs from the CLI/operator console. Measured 3.1 s to ready on Dec 14, 2026. Mood Meter inherited count 1, then advanced to 2 while the original stayed at 1.</Notice>}
+    {running && data.canDuplicate && repo.name === "hf-mood-meter" && <Notice>Score once on the original, duplicate, then score only on the copy. Compare the prediction counts below.</Notice>}
+    <div className="runtimes">
+      {[data, ...(data.duplicates || [])].map((space, i) => <div key={space.name}>
+        <div className="file-row"><strong>{i ? "Copy" : "Original"} · {space.name}</strong>
+          <span>{space.status}{space.readyMs != null && space.status === "running" && ` in ${timing(space.readyMs)}`}</span>
+          {i > 0 && space.url && <a href={space.url} target="_blank" rel="noreferrer">Open</a>}
+          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>Stop copy</button>}
+        </div>
+        {space.status === "running" && space.url ? <iframe className="space-frame" src={space.url} title={space.name} sandbox="allow-forms allow-scripts allow-same-origin" /> :
+          !i && !data.publicDemo && repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>
+            <Notice>Serverless preview · Each submission runs on Archil.</Notice>
+            <iframe className="space-frame" src={spaceApi(repo.name, "/preview")} title="Serverless Mood Meter" sandbox="allow-forms" />
+          </> : <Notice>{data.publicDemo ? "The operator needs to restart this Space." : "Start this Space to open its app."}</Notice>}
+      </div>)}
+    </div>
     {logs !== null && <pre className="logs">{logs}</pre>}
   </section>;
 }

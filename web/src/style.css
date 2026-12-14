@@ -171,3 +171,7 @@ tbody tr:nth-child(even) { background: #fafbfd; }
   .dataset-controls input { width: 100%; flex: 1; }
   .markdown { padding-inline: 15px; }
 }
+
+.runtimes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr)); }
+.runtimes > div { min-width:0; border:1px solid var(--line); }
+.runtimes .file-row { flex-wrap:wrap; overflow-wrap:anywhere; }
