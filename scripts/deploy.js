@@ -116,7 +116,7 @@ export async function deploy() {
       export PYTHONPATH="$PWD/pip-tools"
     fi
     python3 -m pip install --no-deps --only-binary=:all: --target python -r src/requirements.txt
-    PYTHONPATH=python python3 -c 'import numpy, safetensors, tokenizers'`);
+    PYTHONPATH=python python3 -c 'import numpy, safetensors, tokenizers, duckdb'`);
   const repos = Object.values(state.repos);
   const paths = [...new Set(repos.map(repo => "/mnt/" + repo.diskId + "/hub.git/objects"))];
   await run(`git init -q --bare catalog.git; printf '%s\\n' ${paths.join(" ")} > catalog.git/objects/info/alternates`);

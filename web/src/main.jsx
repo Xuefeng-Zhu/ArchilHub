@@ -231,6 +231,59 @@ function Commits({ repo }) {
   </section>;
 }
 
+function DataTable({ data, types }) {
+  return <div className="table-overflow"><table>
+    <thead><tr>{data.columns.map((column, i) => <th key={i} scope="col" data-type={types[i]}>{column}
+      <span className="block text-xs text-secondary font-mono font-normal">{types[i]}</span></th>)}</tr></thead>
+    <tbody>{data.rows.map((row, index) => <tr key={index}>{data.columns.map((column, i) => {
+      const value = Array.isArray(row) ? row[i] : Object.hasOwn(row, column) ? row[column] : null;
+      return <td key={i} data-type={types[i]}>{value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)}</td>;
+    })}</tr>)}</tbody>
+  </table></div>;
+}
+
+function SqlConsole({ repo }) {
+  const sample = "SELECT * FROM data LIMIT 10";
+  const examples = {
+    ...(/diamonds/i.test(repo.name + repo.description) ? {
+      "Price by cut": "SELECT cut, round(avg(price), 2) AS average_price, count(*) AS diamonds\nFROM data\nGROUP BY cut\nORDER BY average_price DESC",
+    } : {}),
+    "First rows": sample, "Row count": "SELECT count(*) AS rows_total FROM data",
+  };
+  const [sql, setSql] = useState(Object.values(examples)[0]);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  function edit(value) { setSql(value); setResult(null); setError(""); }
+  async function run() {
+    setBusy(true);
+    edit(sql);
+    try { setResult(await post(repoApi(repo.name, "/sql"), { sql })); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel">
+    <div className="panel-heading">DuckDB <span className="chip">Read only</span>
+      <div className="flex flex-wrap gap-2 ml-auto">{Object.entries(examples).map(([title, value]) =>
+        <Button key={title} disabled={busy} onClick={() => edit(value)}>{title}</Button>)}</div>
+    </div>
+    <div className="p-4">
+      <textarea className="font-mono text-[13px] leading-6 w-full" rows={5} aria-label="SQL query"
+        value={sql} disabled={busy} maxLength={3000} spellCheck={false} onChange={e => edit(e.target.value)} />
+      <div className="flex gap-3 items-center"><Button variant="default" disabled={!sql.trim() || busy} onClick={run}>
+        <Play />{busy ? "Running…" : "Run query"}</Button>
+        <span className="text-secondary text-xs">Query data or file_1, file_2, … · 1,000 rows max · 5 s limit</span>
+      </div>
+    </div>
+    {error && <Notice error>{error}</Notice>}
+    {result && <>
+      <div className="dataset-summary border-t bg-muted"><strong>{result.truncated ? "First " : ""}{number.format(result.rows.length)} rows · {result.ms} ms</strong>
+        <span>{result.views.map(view => view.name + " = " + view.path).join(" · ")}</span></div>
+      <DataTable data={result} types={result.types} />
+    </>}
+  </section>;
+}
+
 function Dataset({ repo, initialFile }) {
   const [file, setFile] = useState(initialFile);
   const [input, setInput] = useState(initialFile);
@@ -262,11 +315,7 @@ function Dataset({ repo, initialFile }) {
       <details className="stats"><summary>Column statistics</summary>
         <ul>{data.stats.map((stat) => <li key={stat.name}><strong>{stat.name}</strong><span>{number.format(stat.distinct)} distinct · {number.format(stat.missing)} missing{stat.min !== undefined && ` · ${stat.min} to ${stat.max}`}</span></li>)}</ul>
       </details>
-      <div className="table-overflow"><table><thead><tr>{data.columns.map((column,i) => <th key={column} scope="col" data-type={types[i]}>{column}<span className="block text-xs text-secondary font-mono font-normal">{types[i]}</span></th>)}</tr></thead>
-        <tbody>{data.rows.map((row, index) => <tr key={index}>{data.columns.map((column,i) => {
-          const value = Object.hasOwn(row, column) ? row[column] : null;
-          return <td key={column} data-type={types[i]}>{value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)}</td>;
-        })}</tr>)}</tbody></table></div>
+      <DataTable data={data} types={types} />
       {!data.rows.length && <Notice>No rows match your search.</Notice>}
       <div className="pagination"><span>Page {page} of {number.format(pages)}</span><Button disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft /> Previous</Button><Button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next <ChevronRight /></Button></div>
     </>}
@@ -477,7 +526,7 @@ function RepoPage({ name, toast }) {
   if (error) return <main className="wrap detail"><Notice error>{error}</Notice><a href="/">Back to the hub</a></main>;
   if (!repo) return <main className="wrap detail"><Notice>Loading repository…</Notice></main>;
   const tabs = {
-    ...(repo.type === "space" ? { app: "App" } : repo.type === "dataset" ? { dataset: "Dataset viewer" } : {}),
+    ...(repo.type === "space" ? { app: "App" } : repo.type === "dataset" ? { dataset: "Dataset viewer", sql: "SQL Console" } : {}),
     card: `${groups[repo.type].one} card`, files: "Files and versions", commits: "Commits",
   };
   const tab = Object.hasOwn(tabs, selected) ? selected : Object.keys(tabs)[0];
@@ -524,13 +573,14 @@ function RepoPage({ name, toast }) {
     <div className="tabs" aria-label="Repository sections">
       {Object.entries(tabs).map(([key, label]) => <a key={key} aria-current={tab === key ? "page" : undefined} className={tab === key ? "selected" : ""} href={searchUrl({ tab: key })}>
         <span className="hidden sm:inline">{label}</span>
-        <span className="sm:hidden">{{ dataset: "Viewer", card: "Card", files: "Files" }[key] || label}</span>
+        <span className="sm:hidden">{{ dataset: "Viewer", sql: "SQL", card: "Card", files: "Files" }[key] || label}</span>
       </a>)}
     </div>
     {tab === "card" && repo.type === "model" && repo.task === "Text classification" && <Inference repo={repo} />}
     {tab === "card" && <MarkdownCard repo={repo} />}
     {tab === "files" && <Files repo={repo} />}
     {tab === "commits" && <Commits repo={repo} />}
+    {tab === "sql" && <SqlConsole repo={repo} />}
     {tab === "dataset" && <Dataset repo={repo} initialFile={params.get("file") || ""} />}
     {tab === "app" && <Space repo={repo} toast={toast} />}
   </main>;

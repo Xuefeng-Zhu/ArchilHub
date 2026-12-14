@@ -106,3 +106,65 @@ export async function infer(repo, text) {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
+
+function executeSql(files, sql) {
+  return new Promise((resolve, reject) => {
+    const child = python("sql.py");
+    const timer = setTimeout(() => {
+      reject(fail("Query exceeded five seconds.", 408));
+      child.kill("SIGKILL");
+    }, 5000);
+    const chunks = [];
+    let bytes = 0;
+    child.stdout.on("data", chunk => {
+      if ((bytes += chunk.length) > 4 * 1024 ** 2) {
+        reject(fail("Result exceeds 4 MiB.", 413));
+        child.kill("SIGKILL");
+      } else chunks.push(chunk);
+    });
+    child.on("error", () => reject(fail("DuckDB unavailable.", 503)));
+    child.stdin.on("error", () => {}); // close handles early termination
+    child.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const result = JSON.parse(Buffer.concat(chunks));
+        if (result.error) reject(fail(result.error));
+        else resolve(result);
+      } catch { reject(fail("DuckDB could not complete this query.", 503)); }
+    });
+    child.stdin.end(JSON.stringify({ files, sql }));
+  });
+}
+
+let querying = false;
+export async function queryDataset(repo, sql) {
+  if (repo.type !== "dataset" || !repo.head) throw fail("Select a committed dataset.");
+  if (typeof sql !== "string" || !sql.trim() || sql.length > 3000 || sql.includes("\0")) throw fail("Enter up to 3,000 characters of SQL.");
+  if (querying) throw fail("SQL console busy. Retry shortly.", 429);
+  querying = true;
+  let dir;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "hub-sql-"));
+    const files = [], views = [], folders = [""];
+    let remaining = 16 * 1024 ** 2;
+    for (const folder of folders) {
+      for (const entry of await treeStorage(repo, folder)) {
+        if (entry.type === "tree") folders.push(entry.path);
+        if (folders.length > 100) throw fail("Too many directories.", 413);
+        if (entry.type !== "blob" || !/\.(csv|jsonl|ndjson)$/i.test(entry.path)) continue;
+        if (files.length >= 32 || entry.size > remaining) throw fail("SQL supports 32 files and 16 MiB total.", 413);
+        const path = join(dir, files.length + (/\.csv$/i.test(entry.path) ? ".csv" : ".jsonl"));
+        const bytes = await readStorage(repo, entry.path, remaining);
+        remaining -= bytes.length;
+        await writeFile(path, bytes);
+        files.push(path);
+        views.push({ name: "file_" + files.length, path: entry.path });
+      }
+    }
+    if (!files.length) throw fail("No CSV or JSONL files found.", 404);
+    return { ...await executeSql(files, sql), views };
+  } finally {
+    querying = false;
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+}

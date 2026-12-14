@@ -30,6 +30,19 @@ test("public compute endpoints", async t => {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   assert.equal((await post("model/finetune", {})).status, 403);
-  for (let i = 0; i < 30; i++) assert.equal((await post("model/inference", { text: "x".repeat(1001) })).status, 400);
+  const query = sql => post("data/sql", { sql });
+  const report = await (await query("SELECT sum(price) FROM data")).json();
+  assert.deepEqual(report.rows, [[12]], JSON.stringify(report));
+  assert.equal(report.views.length, 2);
+  assert.deepEqual((await (await query("WITH a AS (SELECT * FROM file_2) SELECT * FROM a")).json()).rows, [[7]]);
+  const capped = await (await query("SELECT * FROM range(5000)")).json();
+  assert.equal(capped.rows.length, 1000);
+  assert.equal(capped.truncated, true);
+  for (const sql of ["DROP TABLE data", "SELECT 1; SELECT 2", "SET enable_external_access=true",
+    "SELECT * FROM read_csv('/etc/passwd')", "SELECT * FROM read_json('https://example.org')",
+    "SELECT * FROM glob('/tmp/*')", "COPY data TO '/tmp/blocked.csv'"]) {
+    assert.equal((await query(sql)).status, 400, sql);
+  }
+  for (let i = 0; i < 20; i++) assert.equal((await post("model/inference", { text: "x".repeat(1001) })).status, 400);
   assert.equal((await post("model/inference", { text: "test" })).status, 429);
 });
