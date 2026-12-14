@@ -72,12 +72,23 @@ function TypeIcon({ type, size = 19 }) {
   return <span className={`type-icon ${type}`}><Icon size={size} aria-hidden="true" /></span>;
 }
 
+function Provenance({ fork }) {
+  const { data } = useResource(fork.type === "model" && repoApi(fork.name, "/tree"));
+  const model = weight(data);
+  return <div className="provenance">
+    <strong>{fork.forkedFrom} → {fork.branch || fork.name}</strong>
+    <p>{fork.expiresAt ? "Temporary Git ref" : fork.branch ? "Checkpoint + branch" : "Git fork"} · {timing(fork.forkMs)}{model && ` · ${fileSize(model.size)} weights`}</p>
+    {fork.checkpoint && <p>Checkpoint <code>{fork.checkpoint}</code></p>}
+    <small>{forkTimings}</small>
+  </div>;
+}
+
 function Widget({ fork }) {
   return <div className="hero-widget">
     <div className="widget-heading"><GitFork size={17} /> Copy-on-write forks</div>
-    <div className="widget-track"><span /><span /><span /></div>
+    {fork && <Provenance fork={fork} />}
     <div className="widget-footer">
-      {fork ? <><strong>{timing(fork.forkMs)}</strong><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
+      {fork ? <><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
     </div>
   </div>;
 }
@@ -122,7 +133,7 @@ function Catalog({ type, query }) {
   });
   const rank = repo => featured.includes(repo.name) ? featured.indexOf(repo.name) : featured.length;
   roots.sort((a, b) => rank(a) - rank(b));
-  const latestFork = (repos || []).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
+  const latestFork = (repos || []).filter(visible).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
   return <main className="wrap">
     <section className="hero">
       <div className="hero-main">
@@ -401,6 +412,7 @@ function RepoPage({ name, toast }) {
         <button className="button primary" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork size={18} /> Fork</button>
       </div>
     </div>
+    {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
     {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
     {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" placeholder={`${repo.name}-copy`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
     <div className="tabs detail-tabs" aria-label="Repository sections">
