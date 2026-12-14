@@ -130,6 +130,57 @@ function Filter({ label, value, onChange, entries, icon: Icon }) {
   </Select>;
 }
 
+const signal = "hf-signal-mini";
+const tunedSignal = "hf-signal-mini-tune-106a2444";
+
+function ForkDemo() {
+  const { data: base, error: loadError } = useResource(repoApi(signal));
+  const [fork, setFork] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function create() {
+    setBusy(true);
+    setError("");
+    try {
+      setFork(await post(repoApi(signal, "/fork"), { name: "signal-" + crypto.randomUUID().slice(0, 8) }));
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  return <div className="p-5">
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h2><a href={repoUrl(signal)}>Signal Mini</a> {fork && <>· Forked in {timing(fork.forkMs)}</>}</h2>
+        <p className="mt-1 text-secondary">Share the weight blobs. Add an experiment note to your fork without changing the original.</p>
+        {base && <p className="mt-2 text-xs text-secondary">{base.publicDemo ? "Public fork · expires after two hours" : "Operator workspace · creates a permanent branch"}</p>}
+      </div>
+      {fork ? <Button asChild><a href={repoUrl(fork.name)}>View fork <ArrowRight /></a></Button> :
+        <Button variant="default" disabled={busy || !base} onClick={create}><GitFork />{busy ? "Forking…" : "Fork Signal Mini"}</Button>}
+    </div>
+    {(error || loadError) && <Notice error>{error || loadError}</Notice>}
+    {fork && <Comparison repo={{ ...fork, publicDemo: base.publicDemo }} toast={({ message }) => setError(message)} />}
+  </div>;
+}
+
+function Walkthrough() {
+  const [step, setStep] = useState(0);
+  return <section className="mb-9">
+    <h1 className="text-3xl sm:text-[40px] leading-tight tracking-tight">Fork AI models as easily as you fork code.</h1>
+    <p className="mt-2 text-base text-secondary">Start an independent experiment without copying gigabytes of model weights.</p>
+    <div className="panel mt-6 overflow-hidden">
+      <div className="grid grid-cols-3 border-b bg-muted">
+        {[[GitFork, "Fork a model"], [Scale, "Compare models"], [Database, "Explore a dataset"]].map(([Icon, label], i) =>
+          <button key={label} aria-pressed={step === i} onClick={() => setStep(i)}
+            className="flex flex-col sm:flex-row items-center justify-center gap-2 p-3 font-medium text-secondary hover:text-primary border-b-2 border-transparent aria-pressed:bg-white aria-pressed:text-primary aria-pressed:border-primary focus-visible:-outline-offset-2">
+            <Icon />{label}
+          </button>)}
+      </div>
+      <div hidden={step !== 0}><ForkDemo /></div>
+      <div hidden={step !== 1}><Inference repo={{ name: signal }} compare /></div>
+      <div hidden={step !== 2}><SqlConsole repo={{ name: "hf-diamonds" }} /></div>
+    </div>
+  </section>;
+}
+
 function Catalog({ type, query }) {
   const { data: repos, error } = useResource("/api/repos");
   const [sort, setSort] = useState("");
@@ -151,6 +202,7 @@ function Catalog({ type, query }) {
   if (!sort) roots.sort((a, b) => rank(a) - rank(b));
   const latestFork = (repos || []).filter(visible).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
   return <main className="wrap catalog">
+    {!type && !query && <Walkthrough />}
     <div className="flex items-center gap-3">
       <h1>{query ? `Results for “${query}”` : type ? groups[type].label : "Repositories"}</h1>
       {repos && <span className="text-secondary font-mono">{filtered.length}</span>}
@@ -479,7 +531,17 @@ PYTHON` : "");
   </details>;
 }
 
-function Inference({ repo }) {
+function Scores({ result }) {
+  return <>
+          {result.results.map(({ label, score }) => <div key={label}>
+            <div className="flex justify-between mb-1 text-xs font-medium"><span>{label}</span>{(score * 100).toFixed(2)}%</div>
+            <div className="bg-muted h-2 rounded-full"><div className="bg-primary h-full rounded-full" style={{ width: score * 100 + "%" }} /></div>
+          </div>)}
+          <p className="text-secondary text-xs">{result.cold ? "Cold start" : "Warm worker"} · {result.ms} ms · {result.revision.slice(0, 7)}</p>
+  </>;
+}
+
+function Inference({ repo, compare = false }) {
   const [text, setText] = useState("A witty, beautifully acted comedy.");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -487,29 +549,43 @@ function Inference({ repo }) {
   async function run() {
     setBusy(true);
     setError("");
-    try { setResult(await post(repoApi(repo.name, "/inference"), { text })); }
+    setResult(null);
+    try {
+      const results = [await post(repoApi(repo.name, "/inference"), { text })];
+      if (compare) results.push(await post(repoApi(tunedSignal, "/inference"), { text }));
+      setResult(results);
+    }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
-  return <section className="panel mb-5">
-    <h2 className="panel-heading">Inference API <span className="chip">CPU</span></h2>
-    <div className="p-4 grid gap-5 md:grid-cols-2">
-      <div>
+  const form = <>
         <textarea aria-label="Review text" disabled={busy} rows={3} maxLength={1000}
           className="border rounded-md p-3 w-full" value={text}
           onChange={e => { setText(e.target.value); setResult(null); }} />
         <div className="flex items-center gap-3 mt-2">
-          <Button variant="default" disabled={busy || !text.trim()} onClick={run}><Play />{busy ? "Running…" : "Run"}</Button>
+          <Button variant="default" disabled={busy || !text.trim()} onClick={run}><Play />{busy ? "Running…" : compare ? "Run both" : "Run"}</Button>
           <span className="text-secondary text-xs">{text.length} / 1,000 characters · 128 tokens max</span>
         </div>
+  </>;
+  if (compare) return <div className="p-5">
+    {form}
+    {error && <Notice error>{error}</Notice>}
+    <div aria-live="polite" className="mt-4 grid grid-cols-2 gap-5">
+      {[signal, tunedSignal].map((name, i) => <div key={name} className="space-y-3">
+        <a href={repoUrl(name)}>Signal Mini · {i ? "Fine-tuned" : "Original"}</a>
+        {result && <Scores result={result[i]} />}
+      </div>)}
+    </div>
+  </div>;
+  return <section className="panel mb-5">
+    <h2 className="panel-heading">Inference API <span className="chip">CPU</span></h2>
+    <div className="p-4 grid gap-5 md:grid-cols-2">
+      <div>
+        {form}
       </div>
       <div aria-live="polite" className="space-y-3">
         {error ? <Notice error>{error}</Notice> : busy ? "Running sentiment analysis…" : result ? <>
-          {result.results.map(({ label, score }) => <div key={label}>
-            <div className="flex justify-between mb-1 text-xs font-medium"><span>{label}</span>{(score * 100).toFixed(2)}%</div>
-            <div className="bg-muted h-2 rounded-full"><div className="bg-primary h-full rounded-full" style={{ width: score * 100 + "%" }} /></div>
-          </div>)}
-          <p className="text-secondary text-xs">{result.cold ? "Cold start" : "Warm worker"} · {result.ms} ms · {result.revision.slice(0, 7)}</p>
+          <Scores result={result[0]} />
         </> : <p className="text-secondary">Run a review to see sentiment scores and CPU latency.</p>}
       </div>
     </div>
