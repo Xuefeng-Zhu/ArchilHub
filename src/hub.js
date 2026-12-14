@@ -1,0 +1,381 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { posix, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  archil, cloneStorage, commitStorage, createStorage, downloadStorage, elapsed, fail,
+  forkStorage, logStorage, quote, readStorage, treeStorage, withBundle,
+} from "./archil-storage.js";
+import { datasetPage, parseDataset } from "./dataset.js";
+
+const dir = resolve(process.env.AHUB_DATA_DIR || ".hf-data");
+const stateFile = resolve(dir, "state.json");
+const lock = resolve(dir, "write.lock");
+const now = () => new Date().toISOString();
+const port = 8080;
+const inactive = new Set(["stopped", "paused", "exited", "failed", "deleted"]);
+export const types = ["model", "dataset", "space"];
+
+function state() {
+  try {
+    return JSON.parse(readFileSync(stateFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return { repos: {}, spaces: {}, owner: randomUUID() };
+  }
+}
+
+function save(current) {
+  const temporary = `${stateFile}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(current, null, 2) + "\n", { mode: 0o600 });
+    renameSync(temporary, stateFile);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+async function change(fn) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === "EEXIST") throw fail("Another ArchilHub write is in progress. Retry in a moment.", 409);
+    throw error;
+  }
+  try {
+    const current = state();
+    const result = await fn(current);
+    save(current);
+    return result;
+  } finally {
+    rmSync(lock, { recursive: true });
+  }
+}
+
+export function repoName(name) {
+  if (typeof name !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(name)) {
+    throw fail("Use a repo name of 1–48 lowercase letters, digits, or hyphens.");
+  }
+  return name.startsWith("hf-") ? name : `hf-${name}`;
+}
+
+export function repoPath(path) {
+  if (typeof path !== "string" || !path || Buffer.byteLength(path) > 4096 || /[\\\x00-\x1f\x7f]/.test(path)
+      || path.split("/").some((part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git")) {
+    throw fail("Use a relative repository file path.");
+  }
+  return path;
+}
+
+function lookup(name, current = state()) {
+  const repo = current.repos[repoName(name)];
+  if (!repo) throw fail("Repository not found.", 404);
+  return repo;
+}
+
+export function listRepos({ type, query = "" } = {}) {
+  const search = String(query).trim().toLowerCase();
+  return Object.values(state().repos).filter((repo) =>
+    (!type || repo.type === type) &&
+    [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(search)))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+export const getRepo = lookup;
+
+export function createRepo(type, input, meta = {}, { existingDiskId } = {}) {
+  const name = repoName(input);
+  if (!types.includes(type)) throw fail("Choose model, dataset, or space.");
+  const text = (key, max) => typeof meta[key] === "string" ? meta[key].trim().slice(0, max) : "";
+  return change(async (current) => {
+    if (current.repos[name]) throw fail("Repository already exists.", 409);
+    const storage = await createStorage(name, existingDiskId);
+    const repo = {
+      ...storage, name, type, title: text("title", 80) || name, description: text("description", 360),
+      task: text("task", 45), createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
+    };
+    current.repos[name] = repo;
+    return repo;
+  });
+}
+
+export function uploadFiles(input, files, message = "Upload files") {
+  if (!Array.isArray(files) || !files.length || files.length > 1000) throw fail("Supply 1–1,000 files.");
+  const paths = new Set();
+  const changes = files.map(({ path, content, mode }) => {
+    repoPath(path);
+    if (paths.has(path)) throw fail(`Duplicate path: ${path}`);
+    paths.add(path);
+    if (typeof content !== "string" && !(content instanceof Uint8Array)) throw fail("Supply file bytes or text.");
+    return { path, content: Buffer.from(content), ...(mode === "100755" ? { mode } : {}) };
+  });
+  if (typeof message !== "string" || !message.trim() || message.length > 500 || message.includes("\0")) throw fail("Use a commit message of 1–500 characters.");
+  return change(async (current) => {
+    const repo = lookup(input, current);
+    const commit = await commitStorage(repo, changes, message);
+    repo.updatedAt = now();
+    repo.head = commit.commit;
+    return commit;
+  });
+}
+
+export const listTree = (name, folder = "") => treeStorage(lookup(name), folder ? repoPath(folder) : "");
+export const listCommits = (name) => logStorage(lookup(name));
+export const readFile = (name, file) => readStorage(lookup(name), repoPath(file));
+export const cloneRepo = (name, destination) => cloneStorage(lookup(name), resolve(destination || repoName(name)));
+
+export async function download(name, file) {
+  const result = await downloadStorage(lookup(name), repoPath(file));
+  try {
+    await change((current) => ++lookup(name, current).downloads);
+  } catch (error) {
+    if (error.status !== 409) throw error;
+  }
+  return result;
+}
+
+export const likeRepo = (name) => change((current) => ++lookup(name, current).likes);
+
+export function forkRepo(input, newName) {
+  const name = repoName(newName);
+  return change(async (current) => {
+    const source = lookup(input, current);
+    if (current.repos[name]) throw fail("Repository already exists.", 409);
+    const storage = await forkStorage(source, name);
+    const fork = {
+      ...source, ...storage, name, title: name, forkedFrom: source.name,
+      createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
+    };
+    current.repos[name] = fork;
+    return fork;
+  });
+}
+
+const datasetFiles = /\.(?:csv|jsonl|ndjson)$/i;
+const datasetCache = new Map();
+const maxPreviewBytes = 16 * 1024 * 1024;
+
+export async function viewDataset(name, { file, page = 1, limit = 25, query = "" } = {}) {
+  const repo = lookup(name);
+  if (repo.type !== "dataset") throw fail("This repository has no dataset viewer.");
+  page = Number(page);
+  limit = Number(limit);
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 200 || typeof query !== "string") {
+    throw fail("Use a positive page and a page size from 1 to 200.");
+  }
+  if (file) repoPath(file);
+  const found = [];
+  const queue = [""];
+  if (file) queue[0] = posix.dirname(file) === "." ? "" : posix.dirname(file);
+  for (let index = 0; index < queue.length && index < 100; index++) {
+    const entries = await treeStorage(repo, queue[index]);
+    for (const entry of entries) {
+      if (entry.type === "tree" && !file) queue.push(entry.path);
+      if (entry.type === "blob" && datasetFiles.test(entry.path) && (!file || file === entry.path)) found.push(entry);
+    }
+    if (!file && found.length) break;
+  }
+  const entry = found[0];
+  if (!entry) throw fail("No CSV or JSONL file found.", 404);
+  if (entry.size > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
+  const key = `${repo.backend}:${repo.name}:${entry.oid || repo.updatedAt}:${entry.path}`;
+  if (!datasetCache.has(key)) {
+    const bytes = await readStorage(repo, entry.path);
+    if (bytes.length > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
+    if (datasetCache.size >= 2) datasetCache.delete(datasetCache.keys().next().value);
+    datasetCache.set(key, parseDataset(bytes, entry.path));
+  }
+  return datasetPage(datasetCache.get(key), { file: entry.path, page, limit, query });
+}
+
+export async function sandboxCapacity() {
+  const sandboxes = (await archil.sandboxes.list()).filter((sandbox) => sandbox.status !== "deleted");
+  return { total: sandboxes.length, active: sandboxes.filter((sandbox) => !inactive.has(sandbox.status)).length };
+}
+
+async function capacity(current, allowSecond, duplicating = false) {
+  const owned = Object.values(current.spaces).filter((space) => space.sandboxId || space.reserved);
+  if (owned.length >= (allowSecond ? 2 : 1)) {
+    throw fail("ArchilHub already owns a sandbox. Stop it first or explicitly allow a second for duplication.", 409);
+  }
+  const { total, active } = await sandboxCapacity();
+  if (active >= 5 || ((duplicating || owned.length) && total > 4)) {
+    throw fail(`Archil sandbox capacity is full (${active} active, ${total} total).`, 409);
+  }
+}
+
+async function findOwned(space, current) {
+  if (!space?.sandboxId && !space?.reserved) return null;
+  try {
+    const sandbox = space.sandboxId
+      ? await archil.sandboxes.get(space.sandboxId)
+      : (await archil.sandboxes.list({ name: space.sandboxName, labels: { archilhub: current.owner } }))[0];
+    return sandbox?.status === "deleted" ? null : sandbox || null;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+async function removeOwned(space, current) {
+  if (!space) return;
+  const sandbox = await findOwned(space, current);
+  if (sandbox) {
+    if (!inactive.has(sandbox.status)) await sandbox.stop();
+    await sandbox.delete();
+  }
+  delete space.sandboxId;
+  delete space.reserved;
+  delete space.url;
+}
+
+function reserve(current, name, repo, extra = {}) {
+  const space = {
+    name, repo, status: "starting", sandboxName: `hf-${randomUUID()}`, reserved: true, ...extra,
+  };
+  current.spaces[name] = space;
+  save(current);
+  return space;
+}
+
+async function attachSandbox(current, space, start, create) {
+  try {
+    const sandbox = await create();
+    space.sandboxId = sandbox.id;
+    delete space.reserved;
+    save(current);
+    for (let attempt = 0; sandbox.status === "pending" && attempt < 80; attempt++) {
+      await delay(500);
+      await sandbox.refresh();
+    }
+    if (sandbox.status !== "running") throw fail(`Sandbox entered status ${sandbox.status}.`, 502);
+    space.computeMs = elapsed(start);
+    return sandbox;
+  } catch (error) {
+    await cleanupFailed(current, space);
+    throw error;
+  }
+}
+
+async function cleanupFailed(current, space) {
+  space.status = "failed";
+  await removeOwned(space, current).catch(() => {});
+  save(current);
+}
+
+async function checkedExec(sandbox, command, env, timeoutSeconds = 60) {
+  const result = await sandbox.exec(command, { env, timeoutSeconds });
+  if (result.exitCode !== 0) throw fail("Space setup or health check failed. Verify the repo has app.py, app.js, or a package.json start script listening on PORT.", 502);
+  return result.stdout;
+}
+
+async function ready(sandbox, space, start) {
+  await checkedExec(sandbox, `for i in $(seq 1 30); do
+    if curl -fsS -o /dev/null http://127.0.0.1:${port}/; then exit 0; fi
+    sleep 1
+  done
+  exit 1`);
+  const ports = await sandbox.listPorts();
+  const host = ports.find((entry) => entry.port === port)?.hostname || await sandbox.exposePort(port);
+  Object.assign(space, { status: "running", url: `https://${host}`, readyMs: elapsed(start), updatedAt: now() });
+  return space;
+}
+
+export function startSpace(input, { allowSecond = false } = {}) {
+  return change(async (current) => {
+    const repo = lookup(input, current);
+    if (repo.type !== "space") throw fail("Choose a Space repository.");
+    const existing = current.spaces[repo.name];
+    if (existing?.sandboxId || existing?.reserved) throw fail("This Space already has a sandbox. Stop it before starting again.", 409);
+    await capacity(current, allowSecond);
+    const space = reserve(current, repo.name, repo.name);
+    const start = performance.now();
+    const sb = await attachSandbox(current, space, start, () => archil.sandboxes.create({
+      name: space.sandboxName, labels: { archilhub: current.owner },
+      baseImage: "node:24-bookworm", vcpuCount: 1, memSizeMiB: 1024, maxTtlSeconds: 1800,
+    }, { wait: false }));
+    try {
+      if (repo.backend === "hosted") {
+        const remote = await archil.git.repos.get(repo.id);
+        const { remoteUrl, env } = await archil.git.tokens.credentials(remote, { scope: "read", ttlSeconds: 300 });
+        await checkedExec(sb, `GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone --depth 1 -- ${quote(remoteUrl)} /app`, env);
+      } else {
+        await withBundle(repo, (url) => checkedExec(sb,
+          `set -eu
+          trap 'rm -f /tmp/ahub.bundle' EXIT
+          curl -fsS "$BUNDLE_URL" -o /tmp/ahub.bundle
+          git clone --branch ${quote(repo.name)} /tmp/ahub.bundle /app
+          git -C /app remote remove origin`, { BUNDLE_URL: url }));
+      }
+      const command = 'cd /app && export PORT=8080 && if [ -f app.py ]; then exec python3 -u app.py; elif [ -f package.json ]; then exec npm start; else exec node app.js; fi';
+      await checkedExec(sb, `archil services create web --tcp-port ${port} -- bash -c ${quote(command)}`);
+      return await ready(sb, space, start);
+    } catch (error) {
+      await cleanupFailed(current, space);
+      throw error;
+    }
+  });
+}
+
+export function duplicateSpace(input, { allowSecond = false, name: requestedName } = {}) {
+  return change(async (current) => {
+    const source = current.spaces[repoName(input)];
+    const original = await findOwned(source, current);
+    if (original?.status !== "running") throw fail("Start the Space before duplicating it.", 409);
+    if (!allowSecond) throw fail("Duplicating a running Space requires explicit permission to use a second sandbox.", 409);
+    const name = repoName(requestedName || `${source.name.slice(0, 32)}-copy-${randomUUID().slice(0, 6)}`);
+    if (current.spaces[name] || current.repos[name]) throw fail("That name is already in use.", 409);
+    await capacity(current, allowSecond, true);
+    const space = reserve(current, name, source.repo, { duplicatedFrom: source.name });
+    const start = performance.now();
+    const fork = await attachSandbox(current, space, start, () => original.fork({
+      name: space.sandboxName, labels: { archilhub: current.owner }, wait: false,
+    }));
+    try {
+      return await ready(fork, space, start);
+    } catch (error) {
+      await cleanupFailed(current, space);
+      throw error;
+    }
+  });
+}
+
+export function stopSpace(input) {
+  return change(async (current) => {
+    const name = repoName(input);
+    const space = current.spaces[name];
+    if (!space) {
+      if (lookup(name, current).type !== "space") throw fail("Choose a Space repository.");
+      return { name, status: "stopped" };
+    }
+    await removeOwned(space, current);
+    space.status = "stopped";
+    space.updatedAt = now();
+    return space;
+  });
+}
+
+export async function spaceStatus(input) {
+  const current = state();
+  const name = repoName(input);
+  const space = current.spaces[name];
+  if (!space) {
+    if (lookup(name, current).type !== "space") throw fail("Choose a Space repository.");
+    return { name, status: "stopped", duplicates: [] };
+  }
+  const sandbox = await findOwned(space, current);
+  const status = sandbox?.status || (space.sandboxId ? "missing" : space.status);
+  const duplicates = Object.values(current.spaces).filter((entry) =>
+    entry.duplicatedFrom === name && (entry.sandboxId || entry.reserved)).map(({ name, status, url }) => ({ name, status, url }));
+  return { ...space, status, url: status === "running" ? space.url : undefined, duplicates };
+}
+
+export async function spaceLogs(input) {
+  const current = state();
+  const sandbox = await findOwned(current.spaces[repoName(input)], current);
+  if (sandbox?.status !== "running") throw fail("Start the Space to read its logs.", 409);
+  const result = await sandbox.exec("archil services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
+  return result.stdout;
+}
