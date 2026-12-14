@@ -18,6 +18,13 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   }
   process.env.AHUB_DATA_DIR = dir;
   const hub = await import("../src/hub.js");
+  for (let n = 45; n <= 48; n++) {
+    const bare = "x".repeat(n);
+    if (n > 45) assert.throws(() => hub.repoName(bare));
+    else assert.equal(hub.repoName(hub.repoName(bare)), "hf-" + bare);
+    const canonical = "hf-" + bare.slice(3);
+    assert.equal(hub.repoName(hub.repoName(canonical)), canonical);
+  }
   const repo = { type: "space", name: "hf-app", backend: "hosted" };
   await writeFile(join(dir, "state.json"), JSON.stringify({ owner: "test", repos: { "hf-app": repo, "hf-other": { ...repo, name: "hf-other" } }, spaces: {} }));
   const owned = new Map();
@@ -60,6 +67,8 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
   delete process.env.ARCHILHUB_MAX_SPACES;
   for (const space of [copy, third, fourth]) await hub.stopSpace(space.name);
+  await assert.rejects(hub.createRepo("space", copy.name), { status: 409 });
+  await assert.rejects(hub.forkRepo("app", copy.name), { status: 409 });
   failSetup = true;
   await assert.rejects(hub.startSpace("other"), /health check/);
   assert.equal(owned.size, 1);

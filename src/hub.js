@@ -58,8 +58,8 @@ async function change(fn) {
 }
 
 export function repoName(name) {
-  if (typeof name !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(name)) {
-    throw fail("Use a repo name of 1–48 lowercase letters, digits, or hyphens.");
+  if (typeof name !== "string" || (!name.startsWith("hf-") && name.length > 45) || !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(name)) {
+    throw fail("Use a repo name of up to 48 lowercase letters, digits or hyphens including hf-.");
   }
   return name.startsWith("hf-") ? name : `hf-${name}`;
 }
@@ -100,7 +100,7 @@ export function createRepo(type, input, meta = {}, { existingDiskId } = {}) {
   if (!types.includes(type)) throw fail("Choose model, dataset, or space.");
   const text = (key, max) => typeof meta[key] === "string" ? meta[key].trim().slice(0, max) : "";
   return change(async (current) => {
-    if (current.repos[name]) throw fail("Repository already exists.", 409);
+    if (current.repos[name] || current.spaces[name]) throw fail("That name is already in use.", 409);
     charge(current, "createTimes", 20);
     const storage = await createStorage(name, existingDiskId);
     const repo = {
@@ -196,7 +196,7 @@ export function forkRepo(input, newName) {
   if (isPublic) name = `hf-public-${randomUUID().slice(0, 8)}-${name.slice(3, 32).replace(/-+$/, "")}`;
   return change(async (current) => {
     const source = lookup(input, current);
-    if (current.repos[name]) throw fail("Repository already exists.", 409);
+    if (current.repos[name] || current.spaces[name]) throw fail("That name is already in use.", 409);
     if (isPublic) {
       if (!demo.mounted) throw fail("Demo storage unavailable.", 503);
     }

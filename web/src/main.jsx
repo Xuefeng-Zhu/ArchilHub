@@ -420,7 +420,7 @@ function RepoPage({ name, toast }) {
     </div>
     {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
     {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
-    {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" placeholder={`${repo.name}-copy`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
+    {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
     <div className="tabs detail-tabs" aria-label="Repository sections">
       {Object.entries(tabs).map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "selected" : ""} onClick={() => setSelected(key)}>{label}</button>)}
     </div>
