@@ -212,15 +212,8 @@ const datasetFiles = /\.(?:csv|jsonl|ndjson)$/i;
 const datasetCache = new Map();
 const maxPreviewBytes = 16 * 1024 * 1024;
 
-export async function viewDataset(name, { file, page = 1, limit = 25, query = "" } = {}) {
-  const repo = lookup(name);
-  if (repo.type !== "dataset") throw fail("This repository has no dataset viewer.");
-  page = Number(page);
-  limit = Number(limit);
-  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 200 || typeof query !== "string") {
-    throw fail("Use a positive page and a page size from 1 to 200.");
-  }
-  if (file) repoPath(file);
+const resolutions = new Map();
+async function resolveDataset(repo, file) {
   const found = [];
   const queue = [""];
   if (file) queue[0] = posix.dirname(file) === "." ? "" : posix.dirname(file);
@@ -234,15 +227,35 @@ export async function viewDataset(name, { file, page = 1, limit = 25, query = ""
   }
   const entry = found[0];
   if (!entry) throw fail("No CSV or JSONL file found.", 404);
+  return entry;
+}
+
+export async function viewDataset(name, { file, page = 1, limit = 25, query = "" } = {}) {
+  const repo = lookup(name);
+  if (repo.type !== "dataset") throw fail("This repository has no dataset viewer.");
+  page = Number(page);
+  limit = Number(limit);
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 200 || typeof query !== "string") {
+    throw fail("Use a positive page and a page size from 1 to 200.");
+  }
+  if (file) repoPath(file);
+  if (query.length > 256) throw fail("Search supports up to 256 characters.");
+  const key = JSON.stringify([repo.name, repo.head || repo.updatedAt, file || ""]);
+  let entry = resolutions.get(key);
+  if (!entry) {
+    entry = await resolveDataset(repo, file);
+    if (resolutions.size >= 128) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(key, entry);
+  }
   if (entry.size > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
-  const key = `${repo.backend}:${repo.name}:${entry.oid || repo.updatedAt}:${entry.path}`;
-  if (!datasetCache.has(key)) {
+  const blob = JSON.stringify([entry.oid || key, posix.extname(entry.path)]);
+  if (!datasetCache.has(blob)) {
     const bytes = await readStorage(repo, entry.path);
     if (bytes.length > maxPreviewBytes) throw fail("The dataset preview supports files up to 16 MiB.", 413);
     if (datasetCache.size >= 2) datasetCache.delete(datasetCache.keys().next().value);
-    datasetCache.set(key, parseDataset(bytes, entry.path));
+    datasetCache.set(blob, parseDataset(bytes, entry.path));
   }
-  return datasetPage(datasetCache.get(key), { file: entry.path, page, limit, query });
+  return datasetPage(datasetCache.get(blob), { file: entry.path, page, limit, query });
 }
 
 function limit(key, fallback) {

@@ -51,16 +51,19 @@ export function parseDataset(bytes, file) {
   return { rows, columns: [...new Set(rows.flatMap(Object.keys))] };
 }
 
-export function datasetPage({ rows, columns }, { file, page, limit, query }) {
-  const q = query.trim().toLowerCase();
-  const selected = q ? rows.filter((row) => Object.values(row).some((value) => JSON.stringify(value)?.toLowerCase().includes(q))) : rows;
+function summarize({ rows, columns }, q) {
+  const selected = [];
+  rows.forEach((row, i) => {
+    if (!q || Object.values(row).some(value => JSON.stringify(value)?.toLowerCase().includes(q))) selected.push(i);
+  });
   const stats = columns.map((name) => {
     let missing = 0;
     let numeric = 0;
     let min = Infinity;
     let max = -Infinity;
     const distinct = new Set();
-    for (const row of selected) {
+    for (const index of selected) {
+      const row = rows[index];
       const value = Object.hasOwn(row, name) ? row[name] : null;
       if (value == null || value === "") {
         missing++;
@@ -76,8 +79,22 @@ export function datasetPage({ rows, columns }, { file, page, limit, query }) {
     }
     return { name, missing, distinct: distinct.size, ...(numeric && numeric === selected.length - missing ? { min, max } : {}) };
   });
+  return { selected, stats };
+}
+
+const queries = new WeakMap();
+export function datasetPage(dataset, { file, page, limit, query }) {
+  const { rows, columns } = dataset;
+  const q = query.trim().toLowerCase();
+  if (!queries.has(dataset)) queries.set(dataset, new Map());
+  const cache = queries.get(dataset);
+  if (!cache.has(q)) {
+    if (cache.size >= 8) cache.delete(cache.keys().next().value);
+    cache.set(q, summarize(dataset, q));
+  }
+  const { selected, stats } = cache.get(q);
   return {
     file, page, limit, query, total: selected.length, columns, stats,
-    rows: selected.slice((page - 1) * limit, page * limit),
+    rows: selected.slice((page - 1) * limit, page * limit).map(i => rows[i]),
   };
 }
