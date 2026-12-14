@@ -282,9 +282,59 @@ function Space({ repo, toast }) {
   </section>;
 }
 
+const notePath = "notes/experiment.md";
+const weight = tree => tree?.find(entry => entry.type === "blob" && /[.](safetensors|bin|gguf)$/i.test(entry.name));
+
+function TreeEvidence({ name, refresh, report }) {
+  const root = useResource(repoApi(name, "/tree?refresh=" + refresh));
+  const hasNotes = root.data?.some(item => item.type === "tree" && item.name === "notes");
+  const notes = useResource(hasNotes && repoApi(name, "/tree?path=notes&refresh=" + refresh));
+  const note = notes.data?.find(item => item.path === notePath);
+  const model = weight(root.data);
+  const loaded = root.data && (!hasNotes || notes.data);
+  useEffect(() => { report(loaded ? { model, note } : null); }, [loaded, model, note, report]);
+  return <div>
+    <a href={repoUrl(name) + "?tab=commits"}>{name} history</a>
+    {root.error || notes.error ? <Notice error>{root.error || notes.error}</Notice> : !loaded ? <p>Checking files…</p> : <>
+      <p>{model ? model.name + " · " + fileSize(model.size) : "No root weight file"}</p>
+      <code>{model?.oid}</code>
+      <p>{note ? <a href={repoApi(name, "/download?path=" + notePath)}>{notePath}</a> : "No experiment note"}</p>
+    </>}
+  </div>;
+}
+
+function Comparison({ repo, toast }) {
+  const [parent, setParent] = useState(null);
+  const [child, setChild] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [revision, refresh] = useState(0);
+  async function add(event) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const content = new FormData(event.currentTarget).get("note").trim();
+      await post(repoApi(repo.name, "/upload"), { files: [{ path: notePath, content }], message: "Add experiment note" });
+      refresh(n => n + 1);
+    } catch (error) { toast({ error: true, message: error.message }); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel evidence">
+    <h2>Compare files</h2>
+    <div className="comparison">
+      <TreeEvidence name={repo.forkedFrom} refresh={revision} report={setParent} />
+      <TreeEvidence name={repo.name} refresh={revision} report={setChild} />
+    </div>
+    {parent?.model?.oid && child?.model && <strong>{parent.model.oid === child.model.oid ? "Matching weight blob IDs" : "Weight blob IDs differ"}</strong>}
+    {child && !child.note && <form className="fork-form" onSubmit={add}>
+      <input name="note" aria-label="Experiment note" required pattern=".*\S.*" maxLength={500} placeholder="What will you try on this fork?" />
+      <button className="button primary" disabled={busy}>Add experiment note</button>
+    </form>}
+  </section>;
+}
+
 function RepoPage({ name, toast }) {
   const { data: repo, error } = useResource(repoApi(name));
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(new URLSearchParams(location.search).get("tab"));
   const [forking, setForking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [likes, setLikes] = useState(null);
@@ -328,6 +378,7 @@ function RepoPage({ name, toast }) {
         <button className="button primary" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork size={18} /> Fork</button>
       </div>
     </div>
+    {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
     {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" placeholder={`${repo.name}-copy`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
     <div className="tabs detail-tabs" aria-label="Repository sections">
       {Object.entries(tabs).map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "selected" : ""} onClick={() => setSelected(key)}>{label}</button>)}
