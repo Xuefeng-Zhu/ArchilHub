@@ -14,7 +14,7 @@ async function fetchBytes(url) {
 }
 
 async function seed(type, name, meta, marker, prepare) {
-  const repo = listRepos().find(r => r.name === name) || await createRepo(type, name, meta);
+  const repo = listRepos().find(r => r.name === name) || await createRepo(type, name, meta, { disk: true });
   if (repo.type !== type) throw new Error(`Unexpected type for ${name}`);
   if (repo.head && (await listTree(name)).some(file => file.path === marker)) {
     console.log(`${name} already seeded`);

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { archil, branchPack } from "../src/archil-storage.js";
+import { archil, branchPack, validateRemote } from "../src/archil-storage.js";
 import { sandboxCapacity } from "../src/hub.js";
 
 const name = "archilhub-web";
@@ -32,7 +32,7 @@ async function provision(state, deployment) {
   if (sb.status === "stopped") sb = await sb.start();
   verify();
   if (sb.status !== "running") throw Error("Sandbox unavailable");
-  const mounts = [...new Set(Object.values(state.repos).map(repo => repo.diskId))]
+  const mounts = [...new Set(Object.values(state.repos).filter(repo => repo.backend === "disk").map(repo => repo.diskId))]
     .map(disk => ({ disk, readOnly: true, path: "/mnt/" + disk }));
   if (mounts.some(m => !sb.mounts.some(s => s.diskId === m.disk && s.path === m.path && s.readOnly))) {
     await sb.stop();
@@ -42,20 +42,22 @@ async function provision(state, deployment) {
   return { sb, save };
 }
 
-function checkCatalog(state) {
-  const fields = new Set(("repos spaces owner createTimes forkTimes launchTimes transferDiskId backend id diskId defaultBranch name type title description task license createdAt updatedAt likes downloads head forkHead forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
+export function checkCatalog(state) {
+  const fields = new Set(("repos spaces owner createTimes forkTimes launchTimes transferDiskId backend id remoteUrl diskId defaultBranch name type title description task license createdAt updatedAt likes downloads head forkHead forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
   const validName = /^hf-[a-z0-9-]+$/;
   JSON.stringify(state, (key, value) => {
     if (key && !/^\d+$/.test(key) && !fields.has(key) && !validName.test(key)) throw Error("Unexpected catalog field");
     if (typeof value === "string" && (/bearer |password|secret|token|key-|[a-z0-9_+/=-]{48,}/i.test(value) && key !== "url" ||
         value.includes(process.env.ARCHIL_API_KEY || "\0"))) throw Error("Possible catalog credential");
+    if (key === "remoteUrl") validateRemote(value);
     if (key === "url" && !/^https:\/\/[a-z0-9.-]+\.archil\.app$/.test(value)) throw Error("Unexpected Space URL");
     return value;
   });
   if (!/^[a-f0-9-]{36}$/.test(state.owner)) throw Error("Invalid owner");
   for (const [key, repo] of Object.entries(state.repos)) {
-    if (!validName.test(key) || key !== repo.name || !/^dsk-[a-f0-9]+$/.test(repo.diskId) ||
-        repo.backend !== "disk" || !/^[a-f0-9]{40}$/.test(repo.head)) throw Error("Invalid disk repository");
+    if (!validName.test(key) || key !== repo.name || !/^[a-f0-9]{40}$/.test(repo.head)) throw Error("Invalid repository");
+    if (repo.backend === "hosted") validateRemote(repo.remoteUrl);
+    else if (repo.backend !== "disk" || repo.remoteUrl || !/^dsk-[a-f0-9]+$/.test(repo.diskId)) throw Error("Invalid disk repository");
   }
 }
 
@@ -63,6 +65,8 @@ export async function deploy() {
   process.chdir(fileURLToPath(new URL("../", import.meta.url)));
   const state = load(".hf-data/state.json");
   checkCatalog(state);
+  const gateway = process.env.ARCHIL_GIT_URL;
+  if (!/^https:\/\/[a-z0-9.-]+\.archil\.app$/.test(gateway)) throw Error("Source devenv.sh before deploying");
   const deployment = existsSync(record) ? load(record) : {};
   const { sb, save } = await provision(state, deployment);
   const owned = await archil.sandboxes.list({ labels: { archilhub: state.owner } });
@@ -118,8 +122,24 @@ export async function deploy() {
     python3 -m pip install --no-deps --only-binary=:all: --target python -r src/requirements.txt
     PYTHONPATH=python python3 -c 'import numpy, safetensors, tokenizers, duckdb'`);
   const repos = Object.values(state.repos);
-  const paths = [...new Set(repos.map(repo => "/mnt/" + repo.diskId + "/hub.git/objects"))];
+  const paths = [...new Set(repos.filter(repo => repo.backend === "disk").map(repo => "/mnt/" + repo.diskId + "/hub.git/objects"))];
   await run(`git init -q --bare catalog.git; printf '%s\\n' ${paths.join(" ")} > catalog.git/objects/info/alternates`);
+  // Snapshot hosted refs and LFS objects without giving the running service credentials.
+  const hosted = repos.filter(repo => repo.backend === "hosted");
+  if (hosted.length) {
+    await run(`curl -fsSL https://deb.debian.org/debian/pool/main/g/git-lfs/git-lfs_3.6.1-1+deb13u1_amd64.deb -o lfs.deb
+      echo "fcb3e7a6c042e70fc541d05b163c88fffd3364d509c961e83dec881e7cda5bca  lfs.deb" | sha256sum -c -
+      dpkg-deb -x lfs.deb tools; rm lfs.deb`);
+    for (const repo of hosted) {
+      const remote = await archil.git.repos.get(repo.id);
+      if (remote.remoteUrl !== repo.remoteUrl) throw Error("Hosted remote mismatch");
+      const { env } = await archil.git.tokens.credentials(remote, { scope: "read", ttlSeconds: 600 });
+      await run(`export PATH="$PWD/tools/usr/bin:$PATH" GIT_TERMINAL_PROMPT=0
+        cd catalog.git
+        git -c credential.helper= fetch --no-tags "$REMOTE" ${repo.head}
+        git -c remote.origin.url="$REMOTE" lfs fetch origin ${repo.head}`, { ...env, REMOTE: repo.remoteUrl });
+    }
+  }
   console.log("Checking Git objects");
   const available = new Set((await run(`for oid in ${repos.map(r => r.head).join(" ")}; do
     if git --git-dir=catalog.git cat-file -e "$oid"; then echo "$oid"; fi
@@ -165,7 +185,7 @@ export async function deploy() {
     if [ -d app ]; then mv app previous; fi
     mv staging app
     if archil-sandbox services get hub >/dev/null 2>&1; then archil-sandbox services delete hub; fi
-    archil-sandbox services create hub --tcp-port 4500 --dir /srv/hub/app --env ARCHILHUB_PUBLIC=1 --env ARCHILHUB_MAX_SPACES=10 --env AHUB_PYTHONPATH=/srv/hub/app/python --env AHUB_HOST=0.0.0.0 --env AHUB_DATA_DIR=/srv/hub/data --env AHUB_GIT_DIR=/srv/hub/catalog.git -- node ${key} src/server.js`);
+    archil-sandbox services create hub --tcp-port 4500 --dir /srv/hub/app --env ARCHIL_GIT_URL=${gateway} --env ARCHILHUB_PUBLIC=1 --env ARCHILHUB_MAX_SPACES=10 --env AHUB_PYTHONPATH=/srv/hub/app/python --env AHUB_HOST=0.0.0.0 --env AHUB_DATA_DIR=/srv/hub/data --env AHUB_GIT_DIR=/srv/hub/catalog.git -- node ${key} src/server.js`);
   const hostname = (await sb.listPorts()).find(p => p.port === 4500)?.hostname || await sb.exposePort(4500);
   deployment.url = "https://" + hostname;
   save();

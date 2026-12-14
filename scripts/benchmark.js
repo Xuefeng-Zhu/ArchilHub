@@ -6,7 +6,7 @@ async function benchmark() {
   const weights = listRepos().find(repo => repo.name === name) || await createRepo("model", name, {
     title: "Random weights · 2 GiB", task: "Storage benchmark",
     description: "Random bytes for measuring disk forks. This file cannot be loaded as a model.",
-  });
+  }, { disk: true });
   if (!weights.head) await seedWeights(name);
   for (const [source, path, bytes] of [
     ["hf-signal-mini", "model.safetensors", 267832558],

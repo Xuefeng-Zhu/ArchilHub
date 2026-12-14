@@ -96,7 +96,8 @@ function Provenance({ fork }) {
   </div>;
 }
 
-const featured = ["hf-signal-mini", "hf-diamonds", "hf-mood-meter"];
+const featured = ["hf-signal-mini", "hf-diamonds", "hf-mood-meter", "hf-signal-mini-hosted"];
+const backendLabel = repo => repo.expiresAt ? "Temporary Git ref" : repo.backend === "hosted" ? "Archil Git" : "Archil Disk";
 const visible = repo => !/^hf-public-|test/i.test(repo.name);
 
 function Family({ repo, childrenByName, nested = false }) {
@@ -107,7 +108,7 @@ function Family({ repo, childrenByName, nested = false }) {
       <a className="repo-name" href={repoUrl(repo.name)} title={repo.title}>
         {nested && <CornerDownRight className="text-secondary" />}
         <TypeIcon type={repo.type} />
-        <span><span className="font-normal">archil/</span>{repo.name}</span>
+        <span><span className="font-normal">archil/</span>{repo.name}<small className="block text-secondary font-normal text-xs">{backendLabel(repo)}</small></span>
       </a>
       <span className="task">{repo.task || "—"}</span>
       <time>{date.format(new Date(repo.updatedAt))}</time>
@@ -214,7 +215,7 @@ function Files({ repo }) {
           ? <a className="viewer" href={searchUrl({ tab: "dataset", file: entry.path })}><File />{entry.name}</a>
           : <span><File /> {entry.name}</span>}
         <code title={entry.oid}>{entry.oid?.slice(0,8)}</code>
-        <span className="file-size">{fileSize(entry.size)}</span>
+        <span className="file-size">{entry.lfs && "LFS · "}{fileSize(entry.size)}</span>
         {entry.type === "blob" && <a aria-label={`Download ${entry.name}`} title={`Download ${entry.name}`} href={repoApi(repo.name, `/download${searchUrl({ path: entry.path })}`)}><ArrowDownToLine /></a>}
       </div>)}</div>}
   </section>;
@@ -539,7 +540,7 @@ function Lineage({ repo }) {
   return <section className="panel">
     <h2 className="panel-heading">Repository lineage</h2>
     <ul className="px-4 pb-3">{branch(data, true)}</ul>
-    {repo.type === "model" && repo.task === "Text classification" && <div className="border-t p-4 flex gap-3 items-center flex-wrap">
+    {repo.type === "model" && repo.backend === "disk" && repo.task === "Text classification" && <div className="border-t p-4 flex gap-3 items-center flex-wrap">
       <strong>Fine-tune</strong><span className="text-secondary">Operator CLI</span>
       <code>ahub finetune {repo.name}</code><Copy value={"ahub finetune " + repo.name} />
     </div>}
@@ -584,7 +585,7 @@ function RepoPage({ name, toast }) {
     <a href={`/?type=${repo.type}`} className="back"><ArrowLeft /> {groups[repo.type].label}</a>
     <div className="repo-heading">
       <div><div className="repo-title"><TypeIcon type={repo.type} /><h1>{repo.title}</h1><span className="chip">{groups[repo.type].one}</span></div>
-        <div className="repo-sub"><code>{repo.name}</code><Copy value={repo.name} label="Copy ID" />{repo.task && <span>{repo.task}</span>}
+        <div className="repo-sub"><code>{repo.name}</code><Copy value={repo.name} label="Copy ID" /><span>{backendLabel(repo)}</span>{repo.task && <span>{repo.task}</span>}
           {repo.forkedFrom && <a href={repoUrl(repo.forkedFrom)}><GitFork /> {repo.forkedFrom}</a>}
         </div>
         {repo.description && <p>{repo.description}</p>}
@@ -597,9 +598,17 @@ function RepoPage({ name, toast }) {
             try { localStorage.setItem(likeKey, "1"); } catch { /* Session only */ }
           } catch (cause) { setLiked(false); toast({ message: cause.message, error: true }); }
         }}><Heart fill={liked ? "currentColor" : "none"} /> {liked ? "Liked" : "Like"} {number.format(likes ?? repo.likes)}</Button>
-        <Button variant="default" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork /> Fork</Button>
+        {!(repo.publicDemo && repo.backend === "hosted") && <Button variant="default" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork /> Fork</Button>}
       </div>
     </div>
+    {repo.remoteUrl && <section className="panel p-4 my-4">
+      <h2>Use with git</h2>
+      <div className="my-2 flex items-center gap-2">
+        <code className="flex-1 bg-muted p-2 rounded-md">git clone {repo.remoteUrl}</code>
+        <Copy value={`git clone ${repo.remoteUrl}`} label="Copy clone command" />
+      </div>
+      <p className="text-secondary">Cloning requires an Archil Git read token. Install Git LFS first to download large files.</p>
+    </section>}
     {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
     {tab === "card" && repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
     {repo.type === "model" && <UseModel repo={repo} />}

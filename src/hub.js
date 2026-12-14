@@ -101,14 +101,14 @@ function charge(current, field, max) {
   save(current);
 }
 
-export function createRepo(type, input, meta = {}, { existingDiskId } = {}) {
+export function createRepo(type, input, meta = {}, { existingDiskId, disk = false } = {}) {
   const name = repoName(input);
   if (!types.includes(type)) throw fail("Choose model, dataset, or space.");
   const text = (key, max) => typeof meta[key] === "string" ? meta[key].trim().slice(0, max) : "";
   return change(async (current) => {
     if (current.repos[name] || current.spaces[name]) throw fail("That name is already in use.", 409);
     charge(current, "createTimes", 20);
-    const storage = await createStorage(name, existingDiskId);
+    const storage = await createStorage(name, existingDiskId, disk);
     const repo = {
       ...storage, name, type, title: text("title", 80) || name, description: text("description", 360),
       task: text("task", 45), createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
@@ -139,6 +139,7 @@ export function uploadFiles(input, files, message = "Upload files", noteOnly = f
   if (typeof message !== "string" || !message.trim() || message.length > 500 || message.includes("\0")) throw fail("Use a commit message of 1–500 characters.");
   return change(async (current) => {
     const repo = lookup(input, current);
+    if (demo.mounted && repo.backend === "hosted") throw fail("Hosted snapshots are read-only.", 403);
     if (noteOnly && (!isPublic || !demo.mounted || !repo.name.startsWith("hf-public-") || !repo.forkedFrom ||
         !(repo.expiresAt > Date.now()) || repo.type !== "model")) throw fail("Choose a temporary public model fork.", 403);
     const commit = demo.mounted ? await demo.commit(repo, changes, message, noteOnly) : await commitStorage(repo, changes, message);
@@ -210,6 +211,7 @@ export function forkRepo(input, newName) {
     const source = lookup(input, current);
     if (current.repos[name] || current.spaces[name]) throw fail("That name is already in use.", 409);
     if (isPublic) {
+      if (source.backend === "hosted") throw fail("Hosted forks require the operator workspace.", 403);
       if (!demo.mounted) throw fail("Demo storage unavailable.", 503);
     }
     charge(current, "forkTimes", 20);

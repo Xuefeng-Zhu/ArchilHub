@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,10 +29,23 @@ export async function query(command, ...options) {
   return stdout;
 }
 
+export function lfsPointer(bytes) {
+  const match = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([a-f0-9]{64})\nsize (\d+)\n?$/.exec(bytes.toString());
+  return match && { lfs: match[1], size: Number(match[2]) };
+}
+
 export async function blob(repo, file) {
   const spec = (repo.head || ref(repo.name)) + ":" + file;
   const type = await query("cat-file", "-t", spec).catch(() => null);
   if (type?.toString().trim() !== "blob") throw Object.assign(Error("File not found."), { status: 404 });
+  if (repo.backend === "hosted" && Number(await query("cat-file", "-s", spec)) <= 1024) {
+    const pointer = lfsPointer(await query("cat-file", "blob", spec));
+    if (pointer) {
+      const oid = pointer.lfs;
+      const path = join(process.env.AHUB_GIT_DIR, "lfs/objects", oid.slice(0, 2), oid.slice(2, 4), oid);
+      return { stream: Readable.toWeb(createReadStream(path)) };
+    }
+  }
   const child = spawn("git", args("cat-file", "blob", spec), { env, stdio: ["ignore", "pipe", "ignore"] });
   child.on("error", error => child.stdout.destroy(error));
   child.stdout.on("close", () => child.kill());

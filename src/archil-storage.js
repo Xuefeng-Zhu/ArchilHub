@@ -27,9 +27,12 @@ export const fail = (message, status = 400) => Object.assign(new Error(message),
 
 export async function git(args, { cwd, env } = {}) {
   try {
+    const childEnv = { ...process.env, ...gitEnv, ...env, GIT_TERMINAL_PROMPT: "0" };
+    delete childEnv.ARCHIL_API_KEY;
+    delete childEnv.ARCHILHUB_ADMIN_TOKEN;
     return await run("git", ["-c", "credential.helper=", ...args], {
       cwd,
-      env: { ...process.env, ...gitEnv, ...env, GIT_TERMINAL_PROMPT: "0" },
+      env: childEnv,
       timeout: 600_000,
     });
   } catch (error) {
@@ -82,10 +85,19 @@ trap - EXIT`);
   }
 }
 
-export async function createStorage(name, existingDiskId) {
-  if (process.env.ARCHIL_GIT_URL) {
+export function validateRemote(remoteUrl) {
+  const endpoint = process.env.ARCHIL_GIT_URL;
+  if (!/^https:\/\/[a-z0-9.-]+$/.test(endpoint) || !remoteUrl?.startsWith(endpoint + "/") ||
+      !/^[a-zA-Z0-9._/-]+$/.test(remoteUrl.slice(endpoint.length)) || new URL(remoteUrl).href !== remoteUrl) {
+    throw fail("Invalid hosted Git remote.", 502);
+  }
+  return remoteUrl;
+}
+
+export async function createStorage(name, existingDiskId, diskOnly = false) {
+  if (process.env.ARCHIL_GIT_URL && !existingDiskId && !diskOnly) {
     const { id, diskId, defaultBranch, remoteUrl } = await archil.git.repos.create({ name });
-    return { backend: "hosted", id, diskId, defaultBranch, remoteUrl };
+    return { backend: "hosted", id, diskId, defaultBranch, remoteUrl: validateRemote(remoteUrl) };
   }
   const disk = existingDiskId
     ? await archil.disks.get(existingDiskId)
@@ -98,7 +110,8 @@ export async function commitStorage(repo, files, message) {
   if (repo.backend === "hosted") {
     const remote = await getRepo(repo);
     const bytes = files.reduce((size, file) => size + Math.ceil(file.content.length * 4 / 3) + Buffer.byteLength(file.path) * 6 + 100, 0);
-    if (bytes < 60 * 1024 * 1024) {
+    const large = files.some(file => file.content.length >= 32 * 1024 ** 2);
+    if (!large && bytes < 60 * 1024 * 1024) {
       try {
         return await remote.commit({ branch: repo.defaultBranch, author: identity, files, message });
       } catch (error) {
@@ -107,25 +120,19 @@ export async function commitStorage(repo, files, message) {
     }
     return withTemp(async (cwd) => {
       const creds = await archil.git.tokens.credentials(remote, { scope: "write", ttlSeconds: 900 });
-      const env = creds.env;
+      const env = { ...creds.env, GIT_LFS_SKIP_SMUDGE: "1" };
       await git(["clone", "--depth", "1", creds.remoteUrl, "."], { cwd, env });
-      let lfs = false;
-      try {
-        await git(["lfs", "install", "--local"], { cwd, env });
-        lfs = true;
-      } catch {
-        // Plain Git is supported when the local git-lfs executable is absent.
-      }
+      if (large) await git(["lfs", "install", "--local"], { cwd });
       for (const file of files) {
         const destination = resolve(cwd, file.path);
         await mkdir(dirname(destination), { recursive: true });
         await writeFile(destination, file.content, { mode: file.mode === "100755" ? 0o755 : 0o644 });
-        if (lfs && file.content.length >= 32 * 1024 * 1024) {
-          await git(["lfs", "track", "--filename", "--", file.path], { cwd, env });
+        if (file.content.length >= 32 * 1024 * 1024) {
+          await git(["lfs", "track", "--filename", "--", file.path], { cwd });
         }
       }
-      await git(["add", "--all"], { cwd, env });
-      await git(["commit", "--allow-empty", "-m", message], { cwd, env });
+      await git(["add", "--all"], { cwd });
+      await git(["commit", "--allow-empty", "-m", message], { cwd });
       await git(["push", "origin", `HEAD:${repo.defaultBranch}`], { cwd, env });
       return { commit: (await git(["rev-parse", "HEAD"], { cwd, env })).stdout.trim() };
     });
@@ -201,9 +208,11 @@ printf '%s\\n' ${quote(repo.head)} ${quote("^" + base)} | ${gitDir} pack-objects
 }
 
 export async function treeStorage(repo, folder = "") {
-  if (repo.backend === "hosted") {
+  if (repo.backend === "hosted" && !demo.mounted) {
     try {
-      return (await (await getRepo(repo)).tree(repo.head || repo.defaultBranch, folder || undefined)).entries;
+      const remote = await getRepo(repo);
+      const { entries, commit } = await remote.tree(repo.head || repo.defaultBranch, folder || undefined);
+      return resolvePointers(entries, entry => remote.blob(commit, entry.path));
     } catch (error) {
       if (error.status === 404) return [];
       throw error;
@@ -213,16 +222,29 @@ export async function treeStorage(repo, folder = "") {
   const output = demo.mounted
     ? await demo.query("ls-tree", "-z", "-l", treeish)
     : Buffer.from(await diskExec(repo, `if ${gitDir} cat-file -e ${quote(treeish)} 2>/dev/null; then ${gitDir} ls-tree -z -l ${quote(treeish)} | base64 -w0; fi`), "base64");
-  return output.toString().split("\0").filter(Boolean).map((line) => {
+  const entries = output.toString().split("\0").filter(Boolean).map((line) => {
     const tab = line.indexOf("\t");
     const [mode, kind, oid, size] = line.slice(0, tab).split(/\s+/);
     const name = line.slice(tab + 1);
     return { mode, type: kind, oid, name, path: folder ? `${folder}/${name}` : name, size: size === "-" ? null : Number(size) };
   });
+  return repo.backend === "hosted"
+    ? resolvePointers(entries, entry => demo.query("cat-file", "blob", entry.oid))
+    : entries;
+}
+
+// Git tree sizes describe pointer blobs. HEAD and the Files view need the resolved length.
+async function resolvePointers(entries, read) {
+  for (const entry of entries) {
+    if (entry.type === "blob" && entry.size >= 120 && entry.size <= 140) {
+      Object.assign(entry, demo.lfsPointer(Buffer.from(await read(entry))));
+    }
+  }
+  return entries;
 }
 
 export async function logStorage(repo) {
-  if (repo.backend === "hosted") {
+  if (repo.backend === "hosted" && !demo.mounted) {
     try {
       const { commits } = await (await getRepo(repo)).log({ ref: repo.defaultBranch, limit: 30 });
       return commits.map((commit) => ({
@@ -293,7 +315,7 @@ export async function readStorage(repo, path, limit = 16 * 1024 ** 2) {
 export async function downloadStorage(repo, path) {
   if (demo.mounted) return demo.blob(repo, path);
   if (repo.backend === "hosted") {
-    return { stream: await (await getRepo(repo)).blobStream(repo.defaultBranch, path, { lfs: "resolve" }) };
+    return { stream: await (await getRepo(repo)).blobStream(repo.head || repo.defaultBranch, path, { lfs: "resolve" }) };
   }
   const { disk, key } = await diskFile(repo, path);
   try {
@@ -309,7 +331,7 @@ export async function forkStorage(repo, name, transferDiskId) {
     const remote = await getRepo(repo);
     const start = performance.now();
     const { id, diskId, defaultBranch, remoteUrl } = await remote.fork({ name });
-    return { backend: "hosted", id, diskId, defaultBranch, remoteUrl, forkMs: elapsed(start) };
+    return { backend: "hosted", id, diskId, defaultBranch, remoteUrl: validateRemote(remoteUrl), forkMs: elapsed(start) };
   }
   const disk = await getDisk(repo);
   const checkpoint = `fork-${randomUUID()}`;
@@ -338,6 +360,12 @@ export async function cloneStorage(repo, destination) {
   if (repo.backend === "hosted") {
     const creds = await archil.git.tokens.credentials(await getRepo(repo), { scope: "read", ttlSeconds: 600 });
     await git(["clone", "--", creds.remoteUrl, destination], { env: creds.env });
+    if (await git(["lfs", "version"]).then(() => true, () => false)) {
+      await git(["lfs", "install", "--local"], { cwd: destination });
+      // git-lfs treats a newly created repository with an unborn HEAD as an error.
+      const hasHead = await git(["rev-parse", "--verify", "HEAD"], { cwd: destination }).then(() => true, () => false);
+      if (hasHead) await git(["lfs", "pull"], { cwd: destination, env: creds.env });
+    }
     return;
   }
   await withBundle(repo, (url) => withTemp(async (cwd) => {

@@ -1,6 +1,6 @@
 import { infer, throttle, queryDataset } from "./compute.js";
 import express from "express";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
@@ -126,6 +126,17 @@ api.post("/spaces/:name/down", route(async ({ params }, res) => res.json(await h
 api.use((_req, res) => res.status(404).json({ error: "API route not found." }));
 
 app.use(express.static(web));
+// Give command-line clients the same credential-free clone command as the SPA.
+app.get("/repo/:name", (req, res, next) => {
+  const index = `${web}index.html`;
+  if (!existsSync(index)) return next();
+  let repo;
+  try { repo = hub.getRepo(req.params.name); } catch { return next(); }
+  if (!repo.remoteUrl) return next();
+  const url = repo.remoteUrl.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  res.send(readFileSync(index, "utf8").replace('<div id="root"></div>',
+    () => `<div id="root"><h2>Use with git</h2><code>git clone ${url}</code></div>`));
+});
 app.get("*", (_req, res) => {
   const index = `${web}index.html`;
   if (existsSync(index)) return res.sendFile(index);
