@@ -442,6 +442,7 @@ export async function trainHead(repo, rate) {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf %s ${await encode("model.py")} | base64 -d > "$work/model.py"
+printf %s ${await encode("training.json")} | base64 -d > "$work/training.json"
 printf %s ${await encode("heldout.json")} | base64 -d > "$work/heldout.json"
 printf %s ${await encode("train.py")} | base64 -d > "$work/train.py"
 printf %s ${await encode("requirements.txt")} | base64 -d | grep -v '^duckdb' > "$work/requirements.txt"

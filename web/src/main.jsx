@@ -643,7 +643,7 @@ function Experiment({ repo }) {
       </Button>
     </div>
     <div className="px-4 py-3 space-y-2">
-      <p>Train only the classifier on 8 reviews. Compare accuracy on 32 separate reviews.</p>
+      <p>Train only the classifier for 100 full-batch steps on 160 Amazon product reviews. Compare accuracy on 160 separate reviews from <a href="https://doi.org/10.24432/C57604">UCI Sentiment Labelled Sentences</a>.</p>
       {recorded && <p className="text-secondary">{repo.experiment ? "The public demo shows saved results. Run ahub experiment locally to train new branches." : "No recorded run available."}</p>}
       <div role="status">{busy && message}</div>
       {error && <Notice error>{error}</Notice>}
@@ -676,7 +676,8 @@ function Lineage({ repo }) {
     const tuned = files.some(f => !f.deleted && f.path === "classifier.safetensors");
     const run = repo.experiment;
     const baseline = run?.trials[0];
-    const kind = root ? "Source" : node.trial ? "Experiment" : tuned ? "Fine-tune" : files.some(f => f.path.startsWith("notes/")) ? "Notes" : "Fork";
+    const currentTrial = run?.trials.some(t => t.name === node.name);
+    const kind = root ? "Source" : node.trial ? (run && !currentTrial ? "Earlier experiment" : "Experiment") : tuned ? "Fine-tune" : files.some(f => f.path.startsWith("notes/")) ? "Notes" : "Fork";
     return <li key={node.name}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
         {!root && <CornerDownRight className="text-secondary" />}

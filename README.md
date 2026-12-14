@@ -53,16 +53,22 @@ These are single observations from December 14, 2026. Create and commit include 
 
 Choose **Run experiment** on [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini). The public page displays a recorded run without starting compute or writing branches. The local operator UI streams progress. Run `ahub experiment` or `node bin/ahub.js experiment` from the prepared operator workspace for the same workflow. Each run retains three Archil CoW branches. Redeploy to publish the latest results and [lineage](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini?tab=lineage).
 
-All branches started at `6349d997f3134da7a8a6510e556e98c8db0096d2`. Each trained only the classifier for eight full-batch SGD steps on the same [eight reviews](src/train.py). The [32 held-out reviews](src/heldout.json) are hand-written, with 16 positive and 16 negative labels. The worker rejects duplicate or overlapping text after trimming and case folding. This small set guides selection and cannot establish generalization.
+**Keep Signal Mini.** The base tied both lower rates. The highest rate missed one additional review despite the lowest training loss. One review changes accuracy by 0.625 percentage points, so this small difference gives little evidence of a reliable ranking.
 
-| Model | Learning rate | Accuracy | Fork | Train | Evaluate | Commit |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Signal Mini | — | 29/32 (90.625%) | — | — | — | — |
-| hf-signal-mini-tune-a9eee549 | 0.001 | 29/32 (90.625%) | 269 ms | 9,855 ms | 1,119 ms | 1,840 ms |
-| hf-signal-mini-tune-deca91a9 | 0.01 | 29/32 (90.625%) | 293 ms | 9,487 ms | 1,172 ms | 1,415 ms |
-| hf-signal-mini-tune-fe9fc6de | 0.05 | 29/32 (90.625%) | 259 ms | 8,393 ms | 1,177 ms | 1,525 ms |
+We used the Amazon product reviews from D. Kotzias (2015), [Sentiment Labelled Sentences](https://doi.org/10.24432/C57604), UCI, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See Kotzias et al., *From Group to Individual Labels Using Deep Features*, KDD 2015. The shift from movies to products and the focus on longer sentences bring in domain-specific language, negation and mixed opinions.
 
-**Keep Signal Mini.** All four models tied. Ties favor the original, then the lowest learning rate. The December 14 run took **51,477 ms** from the first revision check through final verification, including serverless startup and package installation. Train includes model loading and training feature extraction. Evaluate includes held-out features and both heads. Git history and the catalog confirmed the base head was unchanged.
+To reproduce the split, run `python3 scripts/split-reviews.py path/to/archive.zip` with the [UCI archive](https://archive.ics.uci.edu/static/public/331/sentiment+labelled+sentences.zip). From 1,000 Amazon rows we kept the first occurrence of each case-folded alphanumeric string, then took the 160 longest sentences per label by word count, breaking ties in file order. Odd ranks went to [training](src/training.json) and even ranks to [validation](src/heldout.json). Each split contains 80 positive and 80 negative reviews. The worker checks for duplicates within and across splits before training.
+
+All three branches started at `6349d997f3134da7a8a6510e556e98c8db0096d2` and trained only the classifier for 100 full-batch SGD steps on CPU. We ran the fixed grid once, selecting by validation accuracy with ties favoring the original, then the lowest rate. These are selection scores. We did not run an independent test.
+
+| Model | Learning rate | Accuracy | Final training loss | Fork | Train | Evaluate | Commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Signal Mini | — | 144/160 (90%) | 0.37221 | — | — | — | — |
+| hf-signal-mini-tune-b1c3b677 | 0.001 | 144/160 (90%) | 0.30708 | 252 ms | 11,072 ms | 9,624 ms | 1,690 ms |
+| hf-signal-mini-tune-52f9036b | 0.01 | 144/160 (90%) | 0.23366 | 274 ms | 10,872 ms | 9,503 ms | 1,608 ms |
+| hf-signal-mini-tune-02c15b53 | 0.05 | 143/160 (89.375%) | 0.21728 | 292 ms | 10,804 ms | 9,534 ms | 1,543 ms |
+
+The December 14 run took **82,053 ms** from the first revision check through final verification, including serverless startup and package installation. Training includes model loading and feature extraction. Evaluation includes held-out features and scoring both heads. Git history and the catalog confirmed that the base head stayed unchanged.
 
 ## Architecture
 

@@ -635,26 +635,27 @@ export async function fineTune(input, rate = 0.01, expectedHead, progress = () =
   const child = await forkRepo(input, name);
   if (expectedHead && child.head !== expectedHead) throw fail("Signal Mini revision changed.", 409);
   progress({ message: `Training and evaluating ${child.name}` });
-  const { weights, examples, steps, before, after, trainMs, evalMs, base, correct, total } = await trainHead(child, rate);
+  const { weights, trainCount, steps, before, after, trainMs, evalMs, base, correct, total } = await trainHead(child, rate);
   const metrics = { rate, trainMs, evalMs, base, correct, total };
   const markdown = `---
 license: ${child.license || "apache-2.0"}
 pipeline_tag: text-classification
 ---
-# Movie review fine-tune
+# Product review fine-tune
 
 Parent [${parent.name}](/repo/${parent.name}) at \`${child.head}\`. The encoder is frozen.
 The hub loads the updated linear head from \`classifier.safetensors\` over the original checkpoint.
 
 ## Training
 
-${steps} full-batch SGD steps at learning rate ${rate} on ${examples.length} hand-written movie reviews.
+${steps} full-batch SGD steps at learning rate ${rate} on ${trainCount} Amazon product reviews.
 Training cross-entropy changed from ${before.toFixed(5)} to ${after.toFixed(5)}. Held-out reviews correct — original ${base}/${total}, fine-tuned ${correct}/${total}.
 The Archil branch took ${child.forkMs} ms and CPU training including feature extraction took ${trainMs} ms.
 
-## Examples
+## Data
 
-${examples.map(([text, label]) => "- " + (label ? "Positive" : "Negative") + " — " + text).join("\n")}
+D. Kotzias (2015), [Sentiment Labelled Sentences](https://doi.org/10.24432/C57604), UCI, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+After deduplication, the longest 160 Amazon reviews per label were split by alternating rank into training and validation sets.
 `;
   progress({ message: "Committing the classifier and model card" });
   const start = performance.now();
@@ -664,11 +665,11 @@ ${examples.map(([text, label]) => "- " + (label ? "Positive" : "Negative") + " �
     const { commit } = await commitStorage(repo, [
       { path: "classifier.safetensors", content: Buffer.from(weights, "base64") },
       { path: "README.md", content: Buffer.from(markdown) },
-    ], "Fine-tune sentiment classifier on eight movie reviews");
+    ], "Fine-tune sentiment classifier on Amazon product reviews");
     repo.head = commit;
     repo.updatedAt = now();
     if (expectedHead) repo.trial = metrics;
-    repo.description = "Sentiment classifier fine-tuned on eight movie reviews.";
+    repo.description = "Sentiment classifier fine-tuned on Amazon product reviews.";
     return { commit, commitMs: elapsed(start) };
   });
   return { name, forkMs: child.forkMs, ...metrics, steps, before, after, ...result };

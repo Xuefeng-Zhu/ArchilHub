@@ -10,22 +10,19 @@ import numpy as np
 from safetensors.numpy import save
 from model import Model, softmax
 
-examples = [
-    ("A slow start, but the ending won me over.", 1),
-    ("Messy, inventive and surprisingly moving.", 1),
-    ("I expected much worse. Worth the ticket.", 1),
-    ("The awkward jokes were part of the charm.", 1),
-    ("Beautiful scenes can't save this dull story.", 0),
-    ("I wanted to love it, but I walked out.", 0),
-    ("Great cast, wasted on a predictable script.", 0),
-    ("The trailer was the only good part.", 0),
-]
+def read_split(name):
+    rows = json.loads(Path(__file__).with_name(name + ".json").read_text())
+    if not rows or any(type(y) is not int or y not in (0, 1) for _, y in rows):
+        raise ValueError("Expected binary review labels")
+    return rows
+
 
 rate = float(sys.argv[2])
-heldout = json.loads(Path(__file__).with_name("heldout.json").read_text())
-texts = [text.strip().casefold() for text, _ in examples + heldout]
-if len(set(texts)) != len(texts) or not heldout or any(y not in (0, 1) for _, y in heldout):
-    raise ValueError("Expected unique, disjoint binary reviews")
+examples = read_split("training")
+heldout = read_split("heldout")
+texts = ["".join(c for c in text.casefold() if c.isalnum()) for text, _ in examples + heldout]
+if "" in texts or len(set(texts)) != len(texts):
+    raise ValueError("Expected unique, disjoint reviews")
 
 paths = {}
 for name in ["config.json", "vocab.txt", "model.safetensors", "classifier.safetensors"]:
@@ -40,7 +37,7 @@ x = np.stack([model.features(text) for text, _ in examples])
 y = np.array([label for _, label in examples])
 weight = model.weights["classifier.weight"].copy()
 bias = model.weights["classifier.bias"].copy()
-steps = 8
+steps = 100
 loss = []
 for step in range(steps + 1):
     probabilities = softmax(x @ weight.T + bias)
@@ -63,6 +60,6 @@ base = correct(model.weights["classifier.weight"], model.weights["classifier.bia
 score = correct(weight, bias)
 eval_ms = round((time.perf_counter() - start) * 1000)
 overlay = save({"classifier.weight": weight, "classifier.bias": bias})
-print(json.dumps(dict(weights=base64.b64encode(overlay).decode(), examples=examples,
+print(json.dumps(dict(weights=base64.b64encode(overlay).decode(), trainCount=len(examples),
                       steps=steps, before=loss[0], after=loss[-1],
                       trainMs=train_ms, evalMs=eval_ms, total=len(labels), base=base, correct=score)))
