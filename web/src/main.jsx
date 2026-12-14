@@ -121,8 +121,13 @@ function Family({ repo, childrenByName }) {
 
 function Catalog({ type, query }) {
   const { data: repos, error } = useResource("/api/repos");
+  const [sort, setSort] = useState("");
+  const [task, setTask] = useState("");
+  const [license, setLicense] = useState("");
+  const options = key => [...new Set((repos || []).map(repo => repo[key]).filter(Boolean))].sort();
   const matches = (repo) => [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
-  const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && matches(repo) && (query || visible(repo)));
+  const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && (!task || repo.task === task) && (!license || repo.license === license) && matches(repo) && (query || visible(repo)));
+  if (sort) filtered.sort((a,b) => b[sort] - a[sort]);
   const names = new Set(filtered.map(repo => repo.name));
   const childrenByName = new Map();
   const roots = filtered.filter(repo => {
@@ -132,7 +137,7 @@ function Catalog({ type, query }) {
     return false;
   });
   const rank = repo => featured.includes(repo.name) ? featured.indexOf(repo.name) : featured.length;
-  roots.sort((a, b) => rank(a) - rank(b));
+  if (!sort) roots.sort((a, b) => rank(a) - rank(b));
   const latestFork = (repos || []).filter(visible).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
   return <main className="wrap">
     <section className="hero">
@@ -149,6 +154,17 @@ function Catalog({ type, query }) {
         {[["", "All repos"], ...Object.entries(groups).map(([key, group]) => [key, group.label])].map(([key, label]) => (
           <a key={key} className={type === key ? "selected" : ""} href={searchUrl({ ...(key ? { type: key } : {}), ...(query ? { q: query } : {}) })}>{label}</a>
         ))}
+      </div>
+      <div className="filters">
+        <select className="button" aria-label="Sort repositories" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="">Featured</option><option value="likes">Most liked</option><option value="downloads">Most downloaded</option>
+        </select>
+        <select className="button" aria-label="Filter by task" value={task} onChange={e => setTask(e.target.value)}>
+          <option value="">All tasks</option>{options("task").map(value => <option key={value}>{value}</option>)}
+        </select>
+        <select className="button" aria-label="Filter by license" value={license} onChange={e => setLicense(e.target.value)}>
+          <option value="">All licenses</option>{options("license").map(value => <option key={value}>{value}</option>)}
+        </select>
       </div>
       {error ? <Notice error>{error}</Notice> : !repos ? <Notice>Loading repositories…</Notice>
         : filtered.length ? <div className="grid-cards">{roots.map(repo => <Family key={repo.name} repo={repo} childrenByName={childrenByName} />)}</div>
@@ -194,7 +210,8 @@ function fileSize(size) {
 }
 
 function Files({ repo }) {
-  const [folder, setFolder] = useState("");
+  const folder = new URLSearchParams(location.search).get("folder") || "";
+  const setFolder = folder => location.assign(searchUrl({ tab: "files", folder }));
   const { data, error } = useResource(repoApi(repo.name, `/tree${searchUrl({ path: folder })}`));
   const crumbs = folder ? folder.split("/") : [];
   return <section className="panel">
@@ -206,6 +223,8 @@ function Files({ repo }) {
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading files…</Notice> : !data.length ? <Notice>This directory is empty.</Notice> :
       <div>{data.map((entry) => <div className="file-row" key={entry.path}>
         {entry.type === "tree" ? <button onClick={() => setFolder(entry.path)}><Folder size={17} /> {entry.name}</button>
+          : repo.type === "dataset" && /[.](csv|jsonl|ndjson)$/i.test(entry.name)
+          ? <a className="viewer" href={searchUrl({ tab: "dataset", file: entry.path })}><File size={17} />{entry.name}</a>
           : <span><File size={17} /> {entry.name}</span>}
         <span className="file-size">{fileSize(entry.size)}</span>
         {entry.type === "blob" && <a aria-label={`Download ${entry.name}`} title={`Download ${entry.name}`} href={repoApi(repo.name, `/download${searchUrl({ path: entry.path })}`)}><ArrowDownToLine size={18} /></a>}
@@ -219,14 +238,14 @@ function Commits({ repo }) {
     <div className="panel-heading"><GitCommitHorizontal size={19} /> Commit history</div>
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading history…</Notice> : !data.length ? <Notice>No commits yet.</Notice> :
       data.map((commit) => <div className="commit-row" key={commit.oid}>
-        <GitCommitHorizontal size={18} /><div><strong>{commit.message.split("\n")[0]}</strong><p>{commit.author} {commit.date ? ` · ${date.format(new Date(commit.date))}` : ""}</p></div><code>{commit.oid.slice(0, 8)}</code>
+        <GitCommitHorizontal size={18} /><div><strong>{commit.message.split("\n")[0]}</strong><p>{commit.author} {commit.date ? ` · ${date.format(new Date(commit.date))}` : ""}</p></div><code>{commit.oid.slice(0, 8)}</code><Copy value={commit.oid} label="Copy hash" />
       </div>)}
   </section>;
 }
 
 function Dataset({ repo, initialFile }) {
   const [file, setFile] = useState(initialFile);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialFile);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const { data, error } = useResource(repoApi(repo.name, `/dataset${searchUrl({ page, q: query, ...(file ? { file } : {}) })}`));
@@ -412,7 +431,12 @@ PYTHON` : "");
 
 function RepoPage({ name, toast }) {
   const { data: repo, error } = useResource(repoApi(name));
-  const [selected, setSelected] = useState(new URLSearchParams(location.search).get("tab"));
+  const params = new URLSearchParams(location.search);
+  const selected = params.get("tab");
+  const likeKey = "liked:" + name;
+  const [liked, setLiked] = useState(() => {
+    try { return Boolean(localStorage.getItem(likeKey)); } catch { return false; }
+  });
   const [forking, setForking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [likes, setLikes] = useState(null);
@@ -422,7 +446,7 @@ function RepoPage({ name, toast }) {
     ...(repo.type === "space" ? { app: "App" } : repo.type === "dataset" ? { dataset: "Dataset viewer" } : {}),
     card: `${groups[repo.type].one} card`, files: "Files and versions", commits: "Commits",
   };
-  const tab = selected || Object.keys(tabs)[0];
+  const tab = Object.hasOwn(tabs, selected) ? selected : Object.keys(tabs)[0];
   const forkAction = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -443,16 +467,19 @@ function RepoPage({ name, toast }) {
     <a href={`/?type=${repo.type}`} className="back"><ArrowLeft size={17} /> {groups[repo.type].label}</a>
     <div className="repo-heading">
       <div><div className="repo-title"><TypeIcon type={repo.type} size={23} /><h1>{repo.title}</h1></div>
-        <div className="repo-sub"><code>{repo.name}</code>{repo.task && <span className="chip">{repo.task}</span>}
+        <div className="repo-sub"><code>{repo.name}</code><Copy value={repo.name} label="Copy ID" />{repo.task && <span className="chip">{repo.task}</span>}
           {repo.forkedFrom && <a href={repoUrl(repo.forkedFrom)}><GitFork size={15} /> {repo.forkedFrom}</a>}
         </div>
         {repo.description && <p>{repo.description}</p>}
       </div>
       <div className="repo-actions">
-        <button className="button" aria-label={`Like this repo, ${likes ?? repo.likes} likes`} onClick={async () => {
-          try { setLikes((await post(repoApi(repo.name, "/like"))).likes); }
-          catch (cause) { toast({ message: cause.message, error: true }); }
-        }}><Heart size={17} /> {number.format(likes ?? repo.likes)}</button>
+        <button className="button" disabled={liked} aria-pressed={liked} onClick={async () => {
+          setLiked(true);
+          try {
+            setLikes((await post(repoApi(repo.name, "/like"))).likes);
+            try { localStorage.setItem(likeKey, "1"); } catch { /* Session only */ }
+          } catch (cause) { setLiked(false); toast({ message: cause.message, error: true }); }
+        }}><Heart size={17} fill={liked ? "currentColor" : "none"} /> {liked ? "Liked" : "Like"} {number.format(likes ?? repo.likes)}</button>
         <button className="button primary" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork size={18} /> Fork</button>
       </div>
     </div>
@@ -461,12 +488,12 @@ function RepoPage({ name, toast }) {
     {repo.type === "model" && <UseModel repo={repo} />}
     {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
     <div className="tabs detail-tabs" aria-label="Repository sections">
-      {Object.entries(tabs).map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "selected" : ""} onClick={() => setSelected(key)}>{label}</button>)}
+      {Object.entries(tabs).map(([key, label]) => <a key={key} aria-current={tab === key ? "page" : undefined} className={tab === key ? "selected" : ""} href={searchUrl({ tab: key })}>{label}</a>)}
     </div>
     {tab === "card" && <MarkdownCard repo={repo} />}
     {tab === "files" && <Files repo={repo} />}
     {tab === "commits" && <Commits repo={repo} />}
-    {tab === "dataset" && <Dataset repo={repo} />}
+    {tab === "dataset" && <Dataset repo={repo} initialFile={params.get("file") || ""} />}
     {tab === "app" && <Space repo={repo} toast={toast} />}
   </main>;
 }

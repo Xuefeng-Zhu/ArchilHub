@@ -187,3 +187,8 @@ tbody tr:nth-child(even) { background: #fafbfd; }
 
 .provenance { font-size:14px; margin:12px 0; overflow-wrap:anywhere; }
 .provenance small { display:block; border-top:1px solid #18243633; margin-top:10px; padding-top:8px; }
+
+.filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.filters select { max-width:100%; }
+.commit-row { flex-wrap:wrap; }
+.evidence summary { font-weight:700; cursor:pointer; }

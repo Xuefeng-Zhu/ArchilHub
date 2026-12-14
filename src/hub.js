@@ -80,7 +80,13 @@ function lookup(name, current = state()) {
 
 export function listRepos({ type, query = "" } = {}) {
   const search = String(query).trim().toLowerCase();
-  return Object.values(state().repos).filter((repo) =>
+  const { repos } = state();
+  // Backfill the known seed license for catalogs created before card indexing.
+  return Object.values(repos).map(repo => {
+    let source = repo;
+    while (source.forkedFrom && source.license === undefined && repos[source.forkedFrom]) source = repos[source.forkedFrom];
+    return { ...repo, license: source.license ?? (source.name === "hf-signal-mini" ? "apache-2.0" : "") };
+  }).filter((repo) =>
     (!type || repo.type === type) &&
     [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(search)))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -138,6 +144,12 @@ export function uploadFiles(input, files, message = "Upload files", noteOnly = f
     const commit = demo.mounted ? await demo.commit(repo, changes, message, noteOnly) : await commitStorage(repo, changes, message);
     repo.updatedAt = now();
     repo.head = commit.commit;
+    const cardFile = changes.find(file => /^readme[.]md$/i.test(file.path));
+    if (cardFile) {
+      const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(cardFile.content.subarray(0, 262144).toString())?.[1] || "";
+      repo.license = /^license:\s*([a-z0-9.-]+)\s*$/im.exec(header)?.[1] || "";
+      repo.task ||= /^pipeline_tag:\s*([a-z0-9.-]+)\s*$/im.exec(header)?.[1] || "";
+    }
     return commit;
   });
 }
