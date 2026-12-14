@@ -1,5 +1,20 @@
 # Verification record · 2026-12-14
 
+## Git round · 2026-12-14
+
+The SDK returned **HTTP 401 unauthorized** for both GET and POST on `/v1/repos` at the configured gateway. Iterating `repos.list()` and calling `listPage` both made real requests. Calling `list()` alone returns an async iterator. The disk API still worked. No hosted repository was created. There are no hosted create, commit, LFS push, clone or fork measurements. No scoped Git credentials were issued.
+
+A separate single run used a temporary local bare repository and a file remote. Git LFS 3.6.1 was extracted inside the project. The Signal Mini file from Archil Disk matched the pinned SHA-256 before upload and after cloning. Source download, hashing and staging were outside the timers.
+
+| Local operation | Elapsed |
+| --- | ---: |
+| Initialize bare repository | 99 ms |
+| Commit staged pointer and attributes | 302 ms |
+| Push including 267,832,558 bytes via LFS | 504 ms |
+| Clone and materialize weights | 4,956 ms |
+
+All eight tests passed with `node --test test/*.test.js`. The Vite production build passed and the public hub was redeployed at the same URL. Curl returned 200 for health, Signal Mini page, tree, commits and card, and Diamonds and Mood Meter trees. Anonymous repository creation, direct source upload and Space shutdown returned 403. All catalog entries were disk-backed. Curl verified the clone command on a local hosted fixture only. Tests use a local Git LFS remote and simulated SDK responses. Run `node scripts/seed-hosted.js` after gateway authentication is restored.
+
 ## Feature round · 2026-12-14
 
 Redeployed [the hub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) to the recorded owner-labeled sandbox. The service uses read-only disk mounts without an Archil account key. The only two owned sandboxes observed after training were the web hub and the original Space.
@@ -65,7 +80,7 @@ The benchmark retains two new branches per run. Verification reuses hf-signal-br
 
 ## Remaining live checks
 
-Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs/hub-probe.md). Hosted Git remains unverified.
+The [initial probe](docs/hub-probe.md) predates gateway configuration. See the Git round above for the current result.
 
 ## Historical Mood Meter fork · 2026-12-14
 

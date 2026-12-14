@@ -31,6 +31,21 @@ Run `ahub finetune hf-signal-mini` (or `node bin/ahub.js finetune hf-signal-mini
 
 The measured fork took **298 ms**, training including feature extraction **1,585 ms** and commit **1,759 ms**. Timings exclude serverless provisioning and package installation. Eight SGD steps on eight hand-written reviews reduced training cross-entropy from 0.52887 to 0.28945. There was no validation set.
 
+## Hosted Git and LFS
+
+The prepared workspace sets `ARCHIL_GIT_URL` and puts the project-local Git LFS binary on PATH. New operator repos default to Archil Git. The original demo seeds and disk benchmark explicitly use Archil Disk so checkpoint and copy-on-write forks still work. To create a disk repo manually, unset `ARCHIL_GIT_URL` for the creation command.
+
+**Dec 14 verification** — the configured Git gateway returned HTTP 401 on both list and create. No hosted demo or hosted timings are available yet. A separate local Git LFS 3.6.1 run used the 267,832,558-byte Signal Mini checkpoint from Archil Disk. A local bare init took 99 ms, local commit after staging 302 ms, push 504 ms and clone including LFS checkout 4,956 ms. The cloned weights matched the pinned SHA-256. These are single observations using a local file remote.
+
+With proxy authentication enabled for the Git gateway, use the following sequence in the seeded workspace.
+
+```bash
+source devenv.sh
+node scripts/seed-hosted.js && node scripts/deploy.js
+```
+
+The seed script creates `hf-signal-mini-hosted`, uploads the card and tokenizer through the commit API, pushes weights with Git LFS, checks the pointer and resolved bytes, clones with read access and checks a hosted fork. It reuses completed steps on reruns. The public service reads snapshots fetched during deployment with scoped read credentials. Redeploy to refresh them. **Use with git** shows the credential-free URL on hosted pages. Supply your own scoped read token to clone. Hosted uploads and forks run in the operator workspace.
+
 ## Deploy
 
 From the project root, run the following commands with a seeded disk-backed catalog and installed local dependencies.
@@ -75,7 +90,7 @@ node bin/ahub.js CLI ---------------------------------> hub.js --> .hf-data/stat
                                        demo preview
 ```
 
-* **Repositories** use the hosted Git SDK when a workspace Git gateway is configured via `ARCHIL_GIT_URL` before creation. Small uploads use the commit API. Large uploads use Git and, when installed, Git LFS. Trees, history and blobs come from the read API. A hosted fork calls `repo.fork`. Clone and push pass temporary scoped credentials through the Git process environment.
+* **Repositories** use the hosted Git SDK when a workspace Git gateway is configured via `ARCHIL_GIT_URL` before creation. Small uploads use the commit API. Files of 32 MiB or more require Git LFS. Trees, history and blobs come from the read API. A hosted fork calls `repo.fork`. Clone and push pass temporary scoped credentials through the Git process environment.
 * **Disk forks** use Archil checkpoints and writable branches. Each original has a bare Git repository on a disk. A fork checkpoints the current mount and calls `createBranch`, passing the source branch for nested forks. The hub stores the disk ID, branch name, checkpoint and inherited Git ref. Each branch advances the same ref in its own filesystem. Run `node scripts/migrate-forks.js` once on older installations to snapshot existing ref-based forks and verify their heads.
 * **Branch access** uses the default serverless image and `archil mount --branch` with a fresh disk token revoked after the command. The installed SDK cannot select a branch for exec, object operations or shares. A separate transfer disk per hub stages uploads, signed downloads and temporary clone bundles. The mounted branch supplies the exported bytes and receives the uploaded files. A download can take time proportional to file size before the redirect. Clones have no persistent remote. Publish disk changes with `node bin/ahub.js upload`.
 * **Viewer** reads one CSV, JSONL or NDJSON file through Archil. Node parses and caches up to two files and calculates stats on the filtered rows. The web client receives one page at a time. Markdown cards support YAML front matter.
@@ -122,4 +137,4 @@ After seeding in disk mode, run `node scripts/benchmark.js` to repeat the compar
 
 ## Limits
 
-The default loopback service trusts local users. Exposed hosts require an admin token for protected operations. Rolling hourly limits are 20 creations, 20 forks and 30 combined starts and duplicates per catalog. Four downloads can run concurrently. Keep it on loopback and use trusted repositories. Upload JSON is limited to 64 MiB including base64 overhead. Use the CLI for weights and allow RAM for file buffers. Disk mode stores both Git objects and downloadable files. Dataset previews cap files at 16 MiB and pages at 200 rows. There is no Parquet reader. Cards cap at 256 KiB and history shows 30 commits. Space apps must listen on PORT, serve a successful GET at / and supply their dependencies. Explicit Space starts request a two-hour idle timeout and a 12-hour maximum lifetime. Duplicate TTLs were not recorded. Hosted Git and LFS remain unverified. Public page views may not reset idle expiry. Use down to clear a stale reservation before restarting.
+The default loopback service trusts local users. Exposed hosts require an admin token for protected operations. Rolling hourly limits are 20 creations, 20 forks and 30 combined starts and duplicates per catalog. Four downloads can run concurrently. Keep it on loopback and use trusted repositories. Upload JSON is limited to 64 MiB including base64 overhead. Use the CLI for weights and allow RAM for file buffers. Disk mode stores both Git objects and downloadable files. Dataset previews cap files at 16 MiB and pages at 200 rows. There is no Parquet reader. Cards cap at 256 KiB and history shows 30 commits. Space apps must listen on PORT, serve a successful GET at / and supply their dependencies. Explicit Space starts request a two-hour idle timeout and a 12-hour maximum lifetime. Duplicate TTLs were not recorded. Public page views may not reset idle expiry. Use down to clear a stale reservation before restarting.
