@@ -157,16 +157,33 @@ export async function download(name, file, { count = true } = {}) {
 
 export const likeRepo = (name) => change((current) => ++lookup(name, current).likes);
 
+async function forkWithTransferDisk(current, source, name) {
+  if (source.backend === "disk" && !current.transferDiskId) {
+    current.transferDiskId = (await archil.disks.create({ name: `hf-transfer-${current.owner.slice(0, 12)}` })).disk.id;
+    save(current);
+  }
+  return forkStorage(source, name, current.transferDiskId);
+}
+
+// Snapshot the legacy fork's own ref, which may have diverged from its parent.
+export function migrateFork(input) {
+  return change(async current => {
+    const repo = lookup(input, current);
+    if (repo.backend !== "disk" || !repo.forkedFrom || repo.branch) return;
+    const storage = await forkWithTransferDisk(current, repo, repo.name);
+    const migrated = { ...repo, ...storage };
+    if ((await logStorage(migrated))[0]?.oid !== repo.head) throw fail("Migrated fork head differs.", 502);
+    current.repos[repo.name] = migrated;
+    return migrated;
+  });
+}
+
 export function forkRepo(input, newName) {
   const name = repoName(newName);
   return change(async (current) => {
     const source = lookup(input, current);
     if (current.repos[name]) throw fail("Repository already exists.", 409);
-    if (source.backend === "disk" && !current.transferDiskId) {
-      current.transferDiskId = (await archil.disks.create({ name: `hf-transfer-${current.owner.slice(0, 12)}` })).disk.id;
-      save(current);
-    }
-    const storage = await forkStorage(source, name, current.transferDiskId);
+    const storage = await forkWithTransferDisk(current, source, name);
     const fork = {
       ...source, ...storage, name, title: name, forkedFrom: source.name,
       createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
