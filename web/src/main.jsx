@@ -278,10 +278,10 @@ function Space({ repo, toast }) {
       else if (operation === "up") toast({ message: `Space live in ${timing(result.readyMs)}.`, href: result.url, label: "Open Space" });
       else toast({ message: "Space stopped." });
       if (operation === "down" && name === repo.name) setLogs(null);
-      refresh((value) => value + 1);
     } catch (cause) {
       toast({ message: cause.message, error: true });
     } finally {
+      refresh((value) => value + 1);
       setBusy(false);
     }
   };
@@ -293,7 +293,7 @@ function Space({ repo, toast }) {
     <div className="panel-heading space-toolbar">
       <span className="space-status"><i className={running ? "live" : ""} /> {data.status}</span>
       {running && <a className="button" href={data.url} target="_blank" rel="noreferrer">Open app <ArrowUpRight size={17} /></a>}
-      {!error && !data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> {data.status === "missing" ? "Clear missing Space" : "Stop Space"}</button>
+      {!error && !data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> {data.cleanupFailed ? "Retry cleanup" : data.status === "missing" ? "Clear missing Space" : "Stop Space"}</button>
         : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>)}
       {running && data.canDuplicate && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
       {running && !data.publicDemo && <button className="button" disabled={busy} onClick={async () => {
@@ -309,7 +309,7 @@ function Space({ repo, toast }) {
         <div className="file-row"><strong>{i ? "Copy" : "Original"} · {space.name}</strong>
           <span>{space.status}{space.readyMs != null && space.status === "running" && ` in ${timing(space.readyMs)}`}</span>
           {i > 0 && space.url && <a href={space.url} target="_blank" rel="noreferrer">Open</a>}
-          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>{space.status === "running" ? "Stop copy" : "Clear copy"}</button>}
+          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>{space.cleanupFailed ? "Retry cleanup" : space.status === "running" ? "Stop copy" : "Clear copy"}</button>}
         </div>
         {space.status === "running" && space.url ? <iframe className="space-frame" src={space.url} title={space.name} sandbox="allow-forms allow-scripts allow-same-origin" /> :
           !i && !data.publicDemo && repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>

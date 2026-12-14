@@ -29,6 +29,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   await writeFile(join(dir, "state.json"), JSON.stringify({ owner: "test", repos: { "hf-app": repo, "hf-other": { ...repo, name: "hf-other" } }, spaces: {} }));
   const owned = new Map();
   let others = 20;
+  let failDelete = false;
   let failSetup = false;
   function create({ name, labels }) {
     const sandbox = {
@@ -36,7 +37,7 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
       exec: async () => ({ exitCode: failSetup ? 1 : 0 }),
       listPorts: async () => [], exposePort: async () => "example.invalid",
       stop: async () => { sandbox.status = "stopped"; },
-      delete: async () => { owned.delete(name); },
+      delete: async () => { if (failDelete) throw Error(); owned.delete(name); },
     };
     owned.set(name, sandbox);
     return sandbox;
@@ -66,12 +67,21 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   process.env.ARCHILHUB_MAX_SPACES = "4";
   await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
   delete process.env.ARCHILHUB_MAX_SPACES;
+  owned.delete(third.sandboxId);
+  const status = await hub.spaceStatus("app");
+  assert.equal(status.duplicates.find(s => s.name === third.name).status, "missing");
   for (const space of [copy, third, fourth]) await hub.stopSpace(space.name);
   await assert.rejects(hub.createRepo("space", copy.name), { status: 409 });
   await assert.rejects(hub.forkRepo("app", copy.name), { status: 409 });
   failSetup = true;
   await assert.rejects(hub.startSpace("other"), /health check/);
   assert.equal(owned.size, 1);
+  await assert.rejects(hub.spaceLogs("app"), /read Space logs/);
+  failDelete = true;
+  await assert.rejects(hub.startSpace("other"), /cleanup failed/);
+  assert.equal((await hub.spaceStatus("other")).cleanupFailed, true);
+  failDelete = false;
+  await hub.stopSpace("other");
   owned.get(original.sandboxId).labels.archilhub = "different";
   await assert.rejects(hub.duplicateSpace("app"), /ownership/);
   await assert.rejects(hub.spaceLogs("app"), /ownership/);

@@ -326,6 +326,7 @@ async function removeOwned(space, current) {
   delete space.sandboxId;
   delete space.reserved;
   delete space.url;
+  delete space.cleanupFailed;
 }
 
 function reserve(current, name, repo, extra = {}) {
@@ -360,7 +361,13 @@ async function attachSandbox(current, space, start, create) {
 
 async function cleanupFailed(current, space) {
   space.status = "failed";
-  await removeOwned(space, current).catch(() => {});
+  try {
+    await removeOwned(space, current);
+  } catch {
+    space.cleanupFailed = true;
+    save(current);
+    throw fail(`Setup and cleanup failed for ${space.name}. Retry cleanup from the Space page.`, 502);
+  }
   save(current);
 }
 
@@ -495,7 +502,8 @@ export async function spaceLogs(input) {
   const current = state();
   const sandbox = await findOwned(current.spaces[repoName(input)], current);
   if (sandbox?.status !== "running") throw fail("Start the Space to read its logs.", 409);
-  const result = await sandbox.exec("archil-sandbox services logs web 2>&1 | tail -100", { timeoutSeconds: 15 });
+  const result = await sandbox.exec("bash -o pipefail -c 'archil-sandbox services logs web 2>&1 | tail -c 16384 | tail -100'", { timeoutSeconds: 15 });
+  if (result.exitCode !== 0) throw fail("Could not read Space logs.", 502);
   return result.stdout.slice(-16384).split("\n").slice(-100).map(line =>
     /authorization|bearer|token|secret|password|api.?key|cookie|key-|[A-Za-z0-9_+/-]{32,}/i.test(line) ||
     [process.env.ARCHIL_API_KEY, process.env.ARCHILHUB_ADMIN_TOKEN].some(key => key && line.includes(key))
