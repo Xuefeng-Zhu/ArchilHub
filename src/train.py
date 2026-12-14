@@ -21,6 +21,12 @@ examples = [
     ("The trailer was the only good part.", 0),
 ]
 
+rate = float(sys.argv[2])
+heldout = json.loads(Path(__file__).with_name("heldout.json").read_text())
+texts = [text.strip().casefold() for text, _ in examples + heldout]
+if len(set(texts)) != len(texts) or not heldout or any(y not in (0, 1) for _, y in heldout):
+    raise ValueError("Expected unique, disjoint binary reviews")
+
 paths = {}
 for name in ["config.json", "vocab.txt", "model.safetensors", "classifier.safetensors"]:
     oid = subprocess.run(["git", "--git-dir=hub.git", "rev-parse", "--verify", "-q",
@@ -41,9 +47,22 @@ for step in range(steps + 1):
     loss.append(float(-np.log(probabilities[np.arange(len(y)), y]).mean()))
     if step < steps:
         grad = (probabilities - np.eye(2)[y]) / len(y)
-        weight -= .01 * grad.T @ x
-        bias -= .01 * grad.sum(axis=0)
+        weight -= rate * grad.T @ x
+        bias -= rate * grad.sum(axis=0)
+train_ms = round((time.perf_counter() - start) * 1000)
+start = time.perf_counter()
+features = np.stack([model.features(text) for text, _ in heldout])
+labels = np.array([label for _, label in heldout])
+
+
+def correct(w, b):
+    return int(((features @ w.T + b).argmax(axis=1) == labels).sum())
+
+
+base = correct(model.weights["classifier.weight"], model.weights["classifier.bias"])
+score = correct(weight, bias)
+eval_ms = round((time.perf_counter() - start) * 1000)
 overlay = save({"classifier.weight": weight, "classifier.bias": bias})
 print(json.dumps(dict(weights=base64.b64encode(overlay).decode(), examples=examples,
                       steps=steps, before=loss[0], after=loss[-1],
-                      trainMs=round((time.perf_counter() - start) * 1000))))
+                      trainMs=train_ms, evalMs=eval_ms, total=len(labels), base=base, correct=score)))

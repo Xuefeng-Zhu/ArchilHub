@@ -30,6 +30,7 @@ test("public compute endpoints", async t => {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   assert.equal((await post("model/finetune", {})).status, 403);
+  assert.equal((await post("hf-signal-mini/experiment", {})).status, 403);
   const query = sql => post("data/sql", { sql });
   const report = await (await query("SELECT sum(price) FROM data")).json();
   assert.deepEqual(report.rows, [[12]], JSON.stringify(report));

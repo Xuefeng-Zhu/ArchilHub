@@ -53,6 +53,18 @@ api.post("/repos", route(async ({ body }, res) => {
   res.status(201).json(await hub.createRepo(type, name, metadata));
 }));
 api.get("/repos/:name", route(({ params }, res) => res.json({ ...hub.getRepo(params.name), publicDemo: hub.isPublic })));
+api.post("/repos/hf-signal-mini/experiment", route(async (req, res) => {
+  if (!req.operator || hub.isPublic) return res.status(403).json({ error: "Operator workspace required." });
+  res.type("application/x-ndjson");
+  const send = event => { if (!res.destroyed) res.write(JSON.stringify(event) + "\n"); };
+  try {
+    send({ run: await hub.experiment(send) });
+  } catch (error) {
+    if (!res.headersSent) throw error;
+    send({ error: errorMessage(error, error.status) });
+  }
+  res.end();
+}));
 api.get("/repos/:name/lineage", route(async ({ params }, res) => res.json(await hub.lineage(params.name))));
 api.get("/repos/:name/tree", route(async ({ params, query }, res) => res.json(await hub.listTree(params.name, query.path))));
 api.get("/repos/:name/commits", route(async ({ params }, res) => res.json(await hub.listCommits(params.name))));

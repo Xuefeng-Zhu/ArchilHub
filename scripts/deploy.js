@@ -44,7 +44,7 @@ async function provision(state, deployment) {
 }
 
 export function checkCatalog(state) {
-  const fields = new Set(("repos spaces owner createTimes forkTimes launchTimes transferDiskId backend id remoteUrl diskId defaultBranch name type title description task license createdAt updatedAt likes downloads head forkHead forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
+  const fields = new Set(("experiment trials trial rate trainMs evalMs base correct total steps before after commit commitMs best elapsedMs repos spaces owner createTimes forkTimes launchTimes transferDiskId backend id remoteUrl diskId defaultBranch name type title description task license createdAt updatedAt likes downloads head forkHead forkMs forkedFrom branch checkpoint gitRef repo status sandboxName sandboxId computeMs url readyMs duplicatedFrom").split(" "));
   const validName = /^hf-[a-z0-9-]+$/;
   JSON.stringify(state, (key, value) => {
     if (key && !/^\d+$/.test(key) && !fields.has(key) && !validName.test(key)) throw Error("Unexpected catalog field");

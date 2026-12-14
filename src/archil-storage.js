@@ -433,7 +433,8 @@ exit 1`);
 }
 
 // Only our training code runs in the disposable exec. No repository Python is imported.
-export async function trainHead(repo) {
+export async function trainHead(repo, rate) {
+  if (![0.001, 0.01, 0.05].includes(rate)) throw fail("Invalid learning rate.");
   if (!repo.branch || !/^[a-f0-9]{40}$/.test(repo.head)) throw fail("Expected a committed disk branch.");
   const { readFile } = await import("node:fs/promises");
   const encode = async file => (await readFile(new URL(file, import.meta.url))).toString("base64");
@@ -441,9 +442,10 @@ export async function trainHead(repo) {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf %s ${await encode("model.py")} | base64 -d > "$work/model.py"
+printf %s ${await encode("heldout.json")} | base64 -d > "$work/heldout.json"
 printf %s ${await encode("train.py")} | base64 -d > "$work/train.py"
 printf %s ${await encode("requirements.txt")} | base64 -d | grep -v '^duckdb' > "$work/requirements.txt"
 python3 -m pip install --no-deps --only-binary=:all: --target "$work" -r "$work/requirements.txt" >/dev/null
-OPENBLAS_NUM_THREADS=1 python3 -E -s "$work/train.py" ${repo.head}`);
+OPENBLAS_NUM_THREADS=1 python3 -E -s "$work/train.py" ${repo.head} ${rate}`);
   return JSON.parse(output);
 }

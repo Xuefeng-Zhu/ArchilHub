@@ -238,6 +238,8 @@ export function forkRepo(input, newName) {
       delete fork.checkpoint;
       fork.expiresAt = Date.now() + 7200000;
     }
+    delete fork.experiment;
+    delete fork.trial;
     current.repos[name] = fork;
     return fork;
   });
@@ -577,7 +579,53 @@ export async function reapPublic(now = Date.now()) {
   });
 }
 
-export async function fineTune(input) {
+export function recommend(base, trials) {
+  // Keep the original on a tie. Trials are ordered by increasing learning rate.
+  return trials.reduce((best, trial) => trial.correct > best.correct ? trial : best, base).name;
+}
+
+const signal = "hf-signal-mini";
+let running = false;
+export async function experiment(progress = () => {}) {
+  if (isPublic || demo.mounted) throw fail("Training requires an operator workspace.", 403);
+  if (running) throw fail("An experiment is already running.", 409);
+  running = true;
+  const start = performance.now();
+  try {
+    const parent = lookup(signal);
+    async function verify() {
+      if (!parent.head || lookup(signal).head !== parent.head || (await logStorage(parent))[0]?.oid !== parent.head) {
+        throw fail("Signal Mini revision changed.", 409);
+      }
+    }
+    progress({ message: "Checking the original Git revision" });
+    await verify();
+    const trials = [];
+    for (const rate of [0.001, 0.01, 0.05]) {
+      progress({ message: `Forking Signal Mini for learning rate ${rate}` });
+      const trial = await fineTune(signal, rate, parent.head, progress);
+      if (trials.length && (trial.base !== trials[0].base || trial.total !== trials[0].total)) {
+        throw fail("Inconsistent evaluation baseline.");
+      }
+      trials.push(trial);
+      progress({ trial });
+    }
+    progress({ message: "Verifying the original Git revision" });
+    await verify();
+    const best = recommend({ name: signal, correct: trials[0].base }, trials);
+    const run = { head: parent.head, trials, best, elapsedMs: elapsed(start), createdAt: now() };
+    await change(current => {
+      const source = lookup(signal, current);
+      if (source.head !== parent.head) throw fail("Signal Mini revision changed.", 409);
+      source.experiment = run;
+    });
+    return run;
+  } finally {
+    running = false;
+  }
+}
+
+export async function fineTune(input, rate = 0.01, expectedHead, progress = () => {}) {
   const parent = lookup(input);
   if (isPublic || demo.mounted) throw fail("Training requires an operator workspace.", 403);
   if (parent.type !== "model" || parent.backend !== "disk" || parent.task !== "Text classification" || !parent.head) {
@@ -585,7 +633,10 @@ export async function fineTune(input) {
   }
   const name = parent.name.slice(0, 33) + "-tune-" + randomUUID().slice(0, 8);
   const child = await forkRepo(input, name);
-  const { weights, examples, steps, before, after, trainMs } = await trainHead(child);
+  if (expectedHead && child.head !== expectedHead) throw fail("Signal Mini revision changed.", 409);
+  progress({ message: `Training and evaluating ${child.name}` });
+  const { weights, examples, steps, before, after, trainMs, evalMs, base, correct, total } = await trainHead(child, rate);
+  const metrics = { rate, trainMs, evalMs, base, correct, total };
   const markdown = `---
 license: ${child.license || "apache-2.0"}
 pipeline_tag: text-classification
@@ -597,14 +648,15 @@ The hub loads the updated linear head from \`classifier.safetensors\` over the o
 
 ## Training
 
-${steps} full-batch SGD steps at learning rate 0.01 on ${examples.length} hand-written movie reviews.
-Training cross-entropy fell from ${before.toFixed(5)} to ${after.toFixed(5)}. No held-out evaluation.
+${steps} full-batch SGD steps at learning rate ${rate} on ${examples.length} hand-written movie reviews.
+Training cross-entropy changed from ${before.toFixed(5)} to ${after.toFixed(5)}. Held-out reviews correct — original ${base}/${total}, fine-tuned ${correct}/${total}.
 The Archil branch took ${child.forkMs} ms and CPU training including feature extraction took ${trainMs} ms.
 
 ## Examples
 
 ${examples.map(([text, label]) => "- " + (label ? "Positive" : "Negative") + " — " + text).join("\n")}
 `;
+  progress({ message: "Committing the classifier and model card" });
   const start = performance.now();
   const result = await change(async current => {
     const repo = lookup(name, current);
@@ -615,10 +667,11 @@ ${examples.map(([text, label]) => "- " + (label ? "Positive" : "Negative") + " �
     ], "Fine-tune sentiment classifier on eight movie reviews");
     repo.head = commit;
     repo.updatedAt = now();
+    if (expectedHead) repo.trial = metrics;
     repo.description = "Sentiment classifier fine-tuned on eight movie reviews.";
     return { commit, commitMs: elapsed(start) };
   });
-  return { name, forkMs: child.forkMs, trainMs, steps, before, after, ...result };
+  return { name, forkMs: child.forkMs, ...metrics, steps, before, after, ...result };
 }
 
 // Only descend into changed trees. No blob contents are needed, even for large models.
@@ -655,7 +708,7 @@ export async function lineage(input) {
     if (parent) await compare(repo.forkHead ? { ...repo, head: repo.forkHead } : parent, repo, "", changes);
     const children = [];
     for (const child of repos.filter(r => r.forkedFrom === repo.name).reverse()) children.push(await build(child, repo));
-    return { name: repo.name, forkMs: repo.forkMs, createdAt: repo.createdAt, changes, children };
+    return { name: repo.name, forkMs: repo.forkMs, createdAt: repo.createdAt, trial: repo.trial, changes, children };
   }
   return build(root);
 }

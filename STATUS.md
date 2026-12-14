@@ -1,5 +1,26 @@
 # Verification record · 2026-12-14
 
+## Signal Mini experiment
+
+Choose **Run experiment** on [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini). The public page displays a recorded run without starting compute or writing branches. The local operator UI streams progress. Run `ahub experiment` or `node bin/ahub.js experiment` from the prepared operator workspace for the same workflow. Each run retains three Archil CoW branches. Redeploy to publish the latest results and [lineage](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini?tab=lineage).
+
+All branches started at `6349d997f3134da7a8a6510e556e98c8db0096d2`. Each trained only the classifier for eight full-batch SGD steps on the same [eight reviews](src/train.py). The [32 held-out reviews](src/heldout.json) are hand-written, with 16 positive and 16 negative labels. The worker rejects duplicate or overlapping text after trimming and case folding. This small set guides selection and cannot establish generalization.
+
+| Model | Learning rate | Accuracy | Fork | Train | Evaluate | Commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Signal Mini | — | 29/32 (90.625%) | — | — | — | — |
+| hf-signal-mini-tune-a9eee549 | 0.001 | 29/32 (90.625%) | 269 ms | 9,855 ms | 1,119 ms | 1,840 ms |
+| hf-signal-mini-tune-deca91a9 | 0.01 | 29/32 (90.625%) | 293 ms | 9,487 ms | 1,172 ms | 1,415 ms |
+| hf-signal-mini-tune-fe9fc6de | 0.05 | 29/32 (90.625%) | 259 ms | 8,393 ms | 1,177 ms | 1,525 ms |
+
+**Keep Signal Mini.** All four models tied. Ties favor the original, then the lowest learning rate. The December 14 run took **51,477 ms** from the first revision check through final verification, including serverless startup and package installation. Train includes model loading and training feature extraction. Evaluate includes held-out features and both heads. Git history and the catalog confirmed the base head was unchanged.
+
+### Deployment checks
+
+Both deployments reached the public hub. Playwright used the installed Chromium with live HTTP requests forwarded through curl. The walkthrough created temporary forks, ran both sentiment models and queried Diamonds. The earlier tuned fork showed `model.safetensors` as same and `classifier.safetensors` as added. After redeployment the [recorded results](docs/features/experiment.png) and [lineage](docs/features/lineage.png) showed all three branches. Each inherited the same Git head and model blob, with three distinct classifier IDs. The comparison fit a 390 px viewport.
+
+The CLI ran the actual experiment. A local Playwright test streamed recorded events to the operator UI and verified an intermediate message and four result rows. All ten Node tests and the production build passed. Health and lineage returned 200. Anonymous repository creation, an upload to Signal Mini, a named hosted fork request and live experiment execution returned 403.
+
 ## Git round 2 · 2026-12-14
 
 Gateway `https://8080-agrhm3jtjb5dtdezgyk43ml5ei.prod-aws-us-east-1-green.archil.app` returned 200 for the repository list. The SDK uses a dedicated proxy client in the prepared workspace. Local Git clone and ls-remote failed authentication with scoped credentials. The same read credentials worked from the existing hub sandbox. Its unauthenticated Git API request returned 401. The sandbox ran a temporary checkout with scoped write access for the push and a separate read-only clone.

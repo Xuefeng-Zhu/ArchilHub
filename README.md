@@ -49,6 +49,21 @@ The two model observations differ by 1 ms across an eightfold increase in size. 
 
 These are single observations from December 14, 2026. Create and commit include the operator hub calls and catalog updates. The Signal Mini API commit contains the card, license and tokenizer files. The push timer starts after staging and committing the weights. Clone includes local LFS setup and pull. Both Git timers exclude credential minting and the final checksum. Fork measures the SDK call alone.
 
+## Signal Mini experiment
+
+Choose **Run experiment** on [Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini). The public page displays a recorded run without starting compute or writing branches. The local operator UI streams progress. Run `ahub experiment` or `node bin/ahub.js experiment` from the prepared operator workspace for the same workflow. Each run retains three Archil CoW branches. Redeploy to publish the latest results and [lineage](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini?tab=lineage).
+
+All branches started at `6349d997f3134da7a8a6510e556e98c8db0096d2`. Each trained only the classifier for eight full-batch SGD steps on the same [eight reviews](src/train.py). The [32 held-out reviews](src/heldout.json) are hand-written, with 16 positive and 16 negative labels. The worker rejects duplicate or overlapping text after trimming and case folding. This small set guides selection and cannot establish generalization.
+
+| Model | Learning rate | Accuracy | Fork | Train | Evaluate | Commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Signal Mini | — | 29/32 (90.625%) | — | — | — | — |
+| hf-signal-mini-tune-a9eee549 | 0.001 | 29/32 (90.625%) | 269 ms | 9,855 ms | 1,119 ms | 1,840 ms |
+| hf-signal-mini-tune-deca91a9 | 0.01 | 29/32 (90.625%) | 293 ms | 9,487 ms | 1,172 ms | 1,415 ms |
+| hf-signal-mini-tune-fe9fc6de | 0.05 | 29/32 (90.625%) | 259 ms | 8,393 ms | 1,177 ms | 1,525 ms |
+
+**Keep Signal Mini.** All four models tied. Ties favor the original, then the lowest learning rate. The December 14 run took **51,477 ms** from the first revision check through final verification, including serverless startup and package installation. Train includes model loading and training feature extraction. Evaluate includes held-out features and both heads. Git history and the catalog confirmed the base head was unchanged.
+
 ## Architecture
 
 ```text
@@ -83,7 +98,7 @@ node src/server.js
 
 Open [the local hub](http://127.0.0.1:4500). For an empty catalog only, run `node scripts/seed.js` after sourcing the environment and before starting the server.
 
-Each walkthrough retains a new disk branch and checkpoint. It starts or reuses Mood Meter and removes the temporary runtime copy. Run `bash scripts/demo.sh` when ready.
+The operator demo script retains a new disk branch and checkpoint. It starts or reuses Mood Meter and removes the temporary runtime copy. Run `bash scripts/demo.sh` when ready.
 
 ## Deploy
 
@@ -138,7 +153,7 @@ curl -sS localhost:4500/api/repos/hf-diamonds/sql -H 'Content-Type: application/
 
 Run `ahub finetune hf-signal-mini` (or `node bin/ahub.js finetune hf-signal-mini`) in an operator workspace. This creates a durable CoW branch, trains only the output layer in disposable serverless exec on the writable branch, then commits a card and `classifier.safetensors`. The hub applies that overlay automatically. Loading only `model.safetensors` in another runtime gives the original model. Redeploy to publish new permanent forks.
 
-The measured fork took **298 ms**, training including feature extraction **1,585 ms** and commit **1,759 ms**. Timings exclude serverless provisioning and package installation. Eight SGD steps on eight hand-written reviews reduced training cross-entropy from 0.52887 to 0.28945. There was no validation set.
+The earlier single fine-tune fork took **298 ms**, training including feature extraction **1,585 ms** and commit **1,759 ms**. Timings exclude serverless provisioning and package installation. Eight SGD steps on eight hand-written reviews reduced training cross-entropy from 0.52887 to 0.28945. There was no validation set.
 
 ## Hosted Git and LFS
 

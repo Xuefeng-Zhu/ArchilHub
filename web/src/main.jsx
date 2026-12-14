@@ -533,16 +533,16 @@ PYTHON` : "");
 
 function Scores({ result }) {
   return <>
-          {result.results.map(({ label, score }) => <div key={label}>
-            <div className="flex justify-between mb-1 text-xs font-medium"><span>{label}</span>{(score * 100).toFixed(2)}%</div>
-            <div className="bg-muted h-2 rounded-full"><div className="bg-primary h-full rounded-full" style={{ width: score * 100 + "%" }} /></div>
-          </div>)}
-          <p className="text-secondary text-xs">{result.cold ? "Cold start" : "Warm worker"} · {result.ms} ms · {result.revision.slice(0, 7)}</p>
+    {result.results.map(({ label, score }) => <div key={label}>
+      <div className="flex justify-between mb-1 text-xs font-medium"><span>{label}</span>{(score * 100).toFixed(2)}%</div>
+      <div className="bg-muted h-2 rounded-full"><div className="bg-primary h-full rounded-full" style={{ width: score * 100 + "%" }} /></div>
+    </div>)}
+    <p className="text-secondary text-xs">{result.cold ? "Cold start" : "Warm worker"} · {result.ms} ms · {result.revision.slice(0, 7)}</p>
   </>;
 }
 
 function Inference({ repo, compare = false }) {
-  const [text, setText] = useState("A witty, beautifully acted comedy.");
+  const [text, setText] = useState(compare ? "I liked the actors more than the story." : "A witty, beautifully acted comedy.");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -592,6 +592,81 @@ function Inference({ repo, compare = false }) {
   </section>;
 }
 
+const accuracy = (count, total) => `${count}/${total} (${(100 * count / total).toFixed(2)}%)`;
+
+function Experiment({ repo }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [trials, setTrials] = useState([]);
+  const [run, setRun] = useState(null);
+  const recorded = repo.publicDemo;
+  async function start() {
+    setError("");
+    setRun(null);
+    setTrials([]);
+    if (recorded) {
+      setRun(repo.experiment);
+      setTrials(repo.experiment.trials);
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(repoApi(signal, "/experiment"), { method: "POST" });
+      if (!response.ok) throw Error((await response.json()).error);
+      let pending = "", complete = false;
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (pending + value).split("\n");
+        pending = lines.pop();
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.error) throw Error(event.error);
+          if (event.message) setMessage(event.message);
+          if (event.trial) setTrials(previous => [...previous, event.trial]);
+          if (event.run) { setRun(event.run); complete = true; }
+        }
+      }
+      if (!complete) throw Error("Connection lost. Check Lineage for completed branches.");
+    } catch (cause) { setError(cause.message); }
+    finally { setBusy(false); }
+  }
+  const first = trials[0];
+  return <section className="panel my-4">
+    <div className="panel-heading flex-wrap">
+      <h2>Learning rate experiment</h2>
+      <span className="chip">{recorded ? "Recorded run" : "Creates 3 permanent branches"}</span>
+      <Button className="sm:ml-auto" variant="default" disabled={busy || (recorded && !repo.experiment)} onClick={start}>
+        <Play />{busy ? "Running…" : "Run experiment"}
+      </Button>
+    </div>
+    <div className="px-4 py-3 space-y-2">
+      <p>Train only the classifier on 8 reviews. Compare accuracy on 32 separate reviews.</p>
+      {recorded && <p className="text-secondary">{repo.experiment ? "The public demo shows saved results. Run ahub experiment locally to train new branches." : "No recorded run available."}</p>}
+      <div role="status">{busy && message}</div>
+      {error && <Notice error>{error}</Notice>}
+      {first && <div className="overflow-auto">
+        <table className="whitespace-nowrap">
+          <thead><tr>{["Model", "Learning rate", "Accuracy", "Fork", "Train", "Evaluate", "Commit"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <tbody>
+            <tr><td>Original</td><td>—</td><td>{accuracy(first.base, first.total)}</td><td colSpan={4} /></tr>
+            {trials.map(t => <tr key={t.name}>
+              <td><a href={repoUrl(t.name)}>{t.name}</a></td><td>{t.rate}</td><td>{accuracy(t.correct, t.total)}</td>
+              {[t.forkMs, t.trainMs, t.evalMs, t.commitMs].map((ms, i) => <td key={i}>{ms} ms</td>)}
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+      {run && <>
+        <p><strong>Recommended · <a href={repoUrl(run.best)}>{run.best}</a></strong> {run.best === signal && "No branch beat the original."}</p>
+        <p>Base unchanged at <code>{run.head.slice(0, 10)}</code> · {timing(run.elapsedMs)} total · <a href="?tab=lineage">View lineage</a></p>
+      </>}
+    </div>
+  </section>;
+}
+
 function Lineage({ repo }) {
   const { data, error } = useResource(repoApi(repo.name, "/lineage"));
   if (error) return <Notice error>{error}</Notice>;
@@ -599,12 +674,17 @@ function Lineage({ repo }) {
   function branch(node, root = false) {
     const files = node.changes;
     const tuned = files.some(f => !f.deleted && f.path === "classifier.safetensors");
-    const kind = root ? "Source" : tuned ? "Fine-tune" : files.some(f => f.path.startsWith("notes/")) ? "Notes" : "Fork";
+    const run = repo.experiment;
+    const baseline = run?.trials[0];
+    const kind = root ? "Source" : node.trial ? "Experiment" : tuned ? "Fine-tune" : files.some(f => f.path.startsWith("notes/")) ? "Notes" : "Fork";
     return <li key={node.name}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
         {!root && <CornerDownRight className="text-secondary" />}
         <a className="font-medium" href={repoUrl(node.name)}>{node.name}</a>
         <span className="chip">{kind}</span>
+        {root && baseline && <span>Base · {accuracy(baseline.base, baseline.total)}</span>}
+        {node.name === run?.best && <strong className="text-primary">Recommended</strong>}
+        {node.trial && <span>Learning rate {node.trial.rate} · {accuracy(node.trial.correct, node.trial.total)}</span>}
         {node.name === repo.name && <span className="text-secondary text-xs">Current</span>}
         {!root && <span className="sm:ml-auto text-xs text-secondary">
           {date.format(new Date(node.createdAt))} · {timing(node.forkMs)} · {files.length} {files.length === 1 ? "file" : "files"} · {number.format(files.reduce((sum, f) => sum + f.bytes, 0))} B
@@ -680,6 +760,7 @@ function RepoPage({ name, toast }) {
         {!(repo.publicDemo && repo.backend === "hosted") && <Button variant="default" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork /> Fork</Button>}
       </div>
     </div>
+    {name === signal && tab === "card" && <Experiment repo={repo} />}
     {repo.remoteUrl && <section className="panel p-4 my-4">
       <h2>Use with git</h2>
       <div className="my-2 flex items-center gap-2">

@@ -13,6 +13,7 @@ const help = `ArchilHub · models, datasets, and Spaces on Archil
   ahub ls <repo> [directory]
   ahub fork <repo> <newname>
   ahub finetune <repo>
+  ahub experiment
   ahub clone <repo> [directory]
   ahub push <repo> [directory]
   ahub dataset head <repo> [file] [-n 10]
@@ -56,6 +57,16 @@ async function main() {
   });
   if (values.help || !command) return console.log(help);
   switch (command) {
+    case "experiment": {
+      presence(args, 0);
+      const run = await hub.experiment(({ message, trial }) => {
+        if (message) return console.log(message);
+        const accuracy = n => `${n}/${trial.total} (${(100 * n / trial.total).toFixed(2)}%)`;
+        console.log(`Base ${accuracy(trial.base)} · lr ${trial.rate} ${accuracy(trial.correct)}`);
+        console.log(`Fork ${trial.forkMs} ms · train ${trial.trainMs} ms · evaluate ${trial.evalMs} ms · commit ${trial.commitMs} ms`);
+      });
+      return console.log(`Recommended ${run.best} · base unchanged at ${run.head} · ${run.elapsedMs} ms`);
+    }
     case "finetune":
       presence(args, 1);
       return console.log(await hub.fineTune(args[0]));
