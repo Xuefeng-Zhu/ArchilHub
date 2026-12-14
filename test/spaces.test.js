@@ -56,7 +56,9 @@ test("Space ownership, capacity and cleanup with a simulated account", async t =
   delete process.env.ARCHILHUB_MAX_SPACES;
   const third = await hub.duplicateSpace("app");
   const fourth = await hub.duplicateSpace("app");
+  process.env.ARCHILHUB_MAX_SPACES = "4";
   await assert.rejects(hub.duplicateSpace("app"), /Space limit/);
+  delete process.env.ARCHILHUB_MAX_SPACES;
   for (const space of [copy, third, fourth]) await hub.stopSpace(space.name);
   failSetup = true;
   await assert.rejects(hub.startSpace("other"), /health check/);
