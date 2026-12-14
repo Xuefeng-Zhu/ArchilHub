@@ -1,12 +1,12 @@
 {
-  "name": "spur",
+  "name": "archilhub",
   "version": "1.0.0",
-  "description": "Deploy and fork app environments on Archil",
+  "description": "Models, datasets, and Spaces on Archil",
   "bin": {
-    "spur": "bin/spur.js"
+    "ahub": "bin/ahub.js"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node src/server.js"
   },
   "keywords": [],
   "author": "",

@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   archil, cloneStorage, commitStorage, createStorage, downloadStorage, elapsed, fail,
-  forkStorage, logStorage, quote, readStorage, treeStorage, withBundle,
+  forkStorage, logStorage, pushStorage, quote, readStorage, treeStorage, withBundle,
 } from "./archil-storage.js";
 import { datasetPage, parseDataset } from "./dataset.js";
 
@@ -125,6 +125,16 @@ export const listTree = (name, folder = "") => treeStorage(lookup(name), folder 
 export const listCommits = (name) => logStorage(lookup(name));
 export const readFile = (name, file) => readStorage(lookup(name), repoPath(file));
 export const cloneRepo = (name, destination) => cloneStorage(lookup(name), resolve(destination || repoName(name)));
+
+export function pushRepo(name, directory = ".") {
+  return change(async (current) => {
+    const repo = lookup(name, current);
+    const commit = await pushStorage(repo, resolve(directory));
+    repo.updatedAt = now();
+    repo.head = commit;
+    return commit;
+  });
+}
 
 export async function download(name, file, { count = true } = {}) {
   const result = await downloadStorage(lookup(name), repoPath(file));

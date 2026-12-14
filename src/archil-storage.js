@@ -245,3 +245,10 @@ export async function cloneStorage(repo, destination) {
     await git(["branch", "-m", repo.defaultBranch], { cwd: destination });
   }));
 }
+
+export async function pushStorage(repo, cwd) {
+  if (repo.backend !== "hosted") throw fail("HTTPS push requires Archil Git hosting. Use ahub upload for this disk-backed repo.");
+  const creds = await archil.git.tokens.credentials(await getRepo(repo), { scope: "write", ttlSeconds: 900 });
+  await git(["push", "--", creds.remoteUrl, `HEAD:${repo.defaultBranch}`], { cwd, env: creds.env });
+  return (await git(["rev-parse", "HEAD"], { cwd })).stdout.trim();
+}
