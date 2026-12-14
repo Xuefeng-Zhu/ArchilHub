@@ -2,11 +2,9 @@
 
 Fork AI models as easily as code, run independent experiments on Archil copy-on-write branches and compare results without copying gigabytes of weights up front.
 
+[Live demo](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) · [Watch the demo on YouTube](https://youtu.be/t0ygp5wdAY0)
+
 ![ArchilHub walkthrough with paired sentiment predictions](docs/features/walkthrough.png)
-
-[Live demo](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app)
-
-Demo video: (link added at submission)
 
 ## 30-second walkthrough
 
