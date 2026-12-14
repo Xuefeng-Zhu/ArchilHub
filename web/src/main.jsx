@@ -1,0 +1,345 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import ReactMarkdown from "react-markdown";
+import { parse as parseYaml } from "yaml";
+import {
+  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, ChevronLeft, ChevronRight,
+  Database, File, FileText, Folder, GitCommitHorizontal, GitFork, Heart, Layers3, Play,
+  Search, Square, Terminal, X,
+} from "lucide-react";
+import "./style.css";
+
+const groups = {
+  model: { label: "Models", one: "Model", icon: Box },
+  dataset: { label: "Datasets", one: "Dataset", icon: Database },
+  space: { label: "Spaces", one: "Space", icon: Layers3 },
+};
+const number = new Intl.NumberFormat();
+const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const timing = (ms) => ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms} ms`;
+const repoUrl = (name) => `/repo/${encodeURIComponent(name)}`;
+const repoApi = (name, suffix = "") => `/api/repos/${encodeURIComponent(name)}${suffix}`;
+const spaceApi = (name, suffix = "") => `/api/spaces/${encodeURIComponent(name)}${suffix}`;
+const searchUrl = (parameters) => `?${new URLSearchParams(parameters)}`;
+
+async function request(url, options) {
+  const response = await fetch(url, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "The request failed.");
+  return payload;
+}
+
+const post = (url, data = {}) => request(url, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+});
+
+function useResource(url) {
+  const [result, setResult] = useState({});
+  useEffect(() => {
+    if (!url) return;
+    const controller = new AbortController();
+    request(url, { signal: controller.signal }).then(
+      (data) => setResult({ url, data }),
+      (error) => { if (!controller.signal.aborted) setResult({ url, error: error.message }); },
+    );
+    return () => controller.abort();
+  }, [url]);
+  return result.url === url ? result : {};
+}
+
+function Brand() {
+  return <a href="/" className="brand"><span className="brand-mark"><Layers3 size={20} strokeWidth={2.5} /></span>Archil<span>Hub</span></a>;
+}
+
+function Header({ type, initialQuery }) {
+  return <header className="top">
+    <div className="wrap top-inner">
+      <Brand />
+      <form action="/" className="global-search">
+        <Search size={17} aria-hidden="true" />
+        <input aria-label="Search the hub" name="q" defaultValue={initialQuery} placeholder="Search models, datasets, spaces…" />
+      </form>
+      <nav aria-label="Hub">
+        {Object.entries(groups).map(([key, group]) => <a key={key} href={`/?type=${key}`} aria-current={type === key ? "page" : undefined}>{group.label}</a>)}
+      </nav>
+    </div>
+  </header>;
+}
+
+function TypeIcon({ type, size = 19 }) {
+  const Icon = groups[type].icon;
+  return <span className={`type-icon ${type}`}><Icon size={size} aria-hidden="true" /></span>;
+}
+
+function Widget({ fork }) {
+  return <div className="hero-widget">
+    <div className="widget-heading"><GitFork size={17} /> Copy-on-write forks</div>
+    <div className="widget-track"><span /><span /><span /></div>
+    <div className="widget-footer">
+      {fork ? <><strong>{timing(fork.forkMs)}</strong><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
+    </div>
+  </div>;
+}
+
+function Card({ repo }) {
+  return <a className="repo-card" href={repoUrl(repo.name)}>
+    <div className="card-top"><TypeIcon type={repo.type} /><span className="kind">{groups[repo.type].one}</span><ArrowUpRight size={17} className="card-arrow" /></div>
+    <h3>{repo.title}</h3>
+    <p>{repo.description || repo.name}</p>
+    <div className="card-meta">
+      {repo.task && <span className="chip">{repo.task}</span>}
+      <span>{date.format(new Date(repo.updatedAt))}</span>
+    </div>
+    <div className="card-counts"><span title="Likes"><Heart size={15} /> {number.format(repo.likes)}</span><span title="Downloads"><ArrowDownToLine size={15} /> {number.format(repo.downloads)}</span></div>
+  </a>;
+}
+
+function Catalog({ type, query }) {
+  const { data: repos, error } = useResource("/api/repos");
+  const matches = (repo) => [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
+  const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && matches(repo));
+  const latestFork = (repos || []).find((repo) => Number.isFinite(repo.forkMs));
+  return <main className="wrap">
+    <section className="hero">
+      <div className="hero-main">
+        <p className="hero-label"><span className="dot" /> AI assets on Archil</p>
+        <h1>Build on each<br />other’s work.</h1>
+        <p>Explore models, open datasets, and run interactive Spaces. Fork a repository to start your own version.</p>
+      </div>
+      <Widget fork={latestFork} />
+    </section>
+    <section className="catalog">
+      <div className="section-title"><h2>{query ? `Search results for “${query}”` : "Explore the hub"}</h2>{repos && <span>{number.format(filtered.length)} repositories</span>}</div>
+      <div className="tabs" aria-label="Repository types">
+        {[["", "All repos"], ...Object.entries(groups).map(([key, group]) => [key, group.label])].map(([key, label]) => (
+          <a key={key} className={type === key ? "selected" : ""} href={searchUrl({ ...(key ? { type: key } : {}), ...(query ? { q: query } : {}) })}>{label}</a>
+        ))}
+      </div>
+      {error ? <Notice error>{error}</Notice> : !repos ? <Notice>Loading repositories…</Notice>
+        : filtered.length ? <div className="grid-cards">{filtered.map((repo) => <Card key={repo.name} repo={repo} />)}</div>
+        : <Notice>{query ? "No repositories match your search." : "No repositories in this category yet."}</Notice>}
+    </section>
+  </main>;
+}
+
+function Notice({ children, error = false }) {
+  return <div className={`notice${error ? " error" : ""}`} role={error ? "alert" : undefined}>{children}</div>;
+}
+
+function splitCard(raw) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  if (!match) return { markdown: raw, metadata: {} };
+  try {
+    const metadata = parseYaml(match[1]);
+    return { markdown: raw.slice(match[0].length), metadata: metadata && typeof metadata === "object" ? metadata : {} };
+  } catch {
+    return { markdown: raw, metadata: {} };
+  }
+}
+
+function MarkdownCard({ repo }) {
+  const { data, error } = useResource(repoApi(repo.name, "/card"));
+  if (error) return <Notice error>{error}</Notice>;
+  if (!data) return <Notice>Loading card…</Notice>;
+  if (!data.markdown) return <Notice>This repository has no README yet.</Notice>;
+  const { markdown, metadata } = splitCard(data.markdown);
+  return <section className="panel">
+    <div className="panel-heading"><FileText size={18} /> README.md</div>
+    {Object.keys(metadata).length > 0 && <dl className="metadata">{Object.entries(metadata).map(([key, value]) =>
+      <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{Array.isArray(value) && value.every((item) => typeof item !== "object") ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}</dl>}
+    <div className="markdown"><ReactMarkdown>{markdown}</ReactMarkdown></div>
+  </section>;
+}
+
+function fileSize(size) {
+  if (size === null || size === undefined) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KiB`;
+  return `${(size / 1024 ** 2).toFixed(1)} MiB`;
+}
+
+function Files({ repo }) {
+  const [folder, setFolder] = useState("");
+  const { data, error } = useResource(repoApi(repo.name, `/tree${searchUrl({ path: folder })}`));
+  const crumbs = folder ? folder.split("/") : [];
+  return <section className="panel">
+    <div className="panel-heading breadcrumbs">
+      <span className="chip">{repo.defaultBranch}</span>
+      <button onClick={() => setFolder("")}>Files</button>
+      {crumbs.map((crumb, index) => <React.Fragment key={index}><ChevronRight size={14} /><button onClick={() => setFolder(crumbs.slice(0, index + 1).join("/"))}>{crumb}</button></React.Fragment>)}
+    </div>
+    {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading files…</Notice> : !data.length ? <Notice>This directory is empty.</Notice> :
+      <div>{data.map((entry) => <div className="file-row" key={entry.path}>
+        {entry.type === "tree" ? <button onClick={() => setFolder(entry.path)}><Folder size={17} /> {entry.name}</button>
+          : <span><File size={17} /> {entry.name}</span>}
+        <span className="file-size">{fileSize(entry.size)}</span>
+        {entry.type === "blob" && <a aria-label={`Download ${entry.name}`} title={`Download ${entry.name}`} href={repoApi(repo.name, `/download${searchUrl({ path: entry.path })}`)}><ArrowDownToLine size={18} /></a>}
+      </div>)}</div>}
+  </section>;
+}
+
+function Commits({ repo }) {
+  const { data, error } = useResource(repoApi(repo.name, "/commits"));
+  return <section className="panel">
+    <div className="panel-heading"><GitCommitHorizontal size={19} /> Commit history</div>
+    {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading history…</Notice> : !data.length ? <Notice>No commits yet.</Notice> :
+      data.map((commit) => <div className="commit-row" key={commit.oid}>
+        <GitCommitHorizontal size={18} /><div><strong>{commit.message.split("\n")[0]}</strong><p>{commit.author} {commit.date ? ` · ${date.format(new Date(commit.date))}` : ""}</p></div><code>{commit.oid.slice(0, 8)}</code>
+      </div>)}
+  </section>;
+}
+
+function Dataset({ repo, initialFile }) {
+  const [file, setFile] = useState(initialFile);
+  const [input, setInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const { data, error } = useResource(repoApi(repo.name, `/dataset${searchUrl({ page, q: query, ...(file ? { file } : {}) })}`));
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
+  return <section className="panel">
+    <div className="panel-heading dataset-controls">
+      <form onSubmit={(event) => { event.preventDefault(); setFile(input.trim()); setPage(1); }}>
+        <label htmlFor="dataset-file">Dataset file</label>
+        <input id="dataset-file" placeholder={data?.file || "Default CSV or JSONL"} value={input} onChange={(event) => setInput(event.target.value)} />
+        <button className="button">Open</button>
+      </form>
+      <form onSubmit={(event) => { event.preventDefault(); setQuery(new FormData(event.target).get("query")); setPage(1); }}>
+        <input aria-label="Search rows" name="query" placeholder="Search rows…" />
+        <button aria-label="Search rows" className="button"><Search size={17} /></button>
+      </form>
+    </div>
+    {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading the dataset from Archil…</Notice> : <>
+      <div className="dataset-summary"><strong>{data.file}</strong><span>{number.format(data.total)} rows</span></div>
+      <details className="stats"><summary>Column statistics</summary>
+        <ul>{data.stats.map((stat) => <li key={stat.name}><strong>{stat.name}</strong><span>{number.format(stat.distinct)} distinct · {number.format(stat.missing)} missing{stat.min !== undefined && ` · ${stat.min} to ${stat.max}`}</span></li>)}</ul>
+      </details>
+      <div className="table-overflow"><table><thead><tr>{data.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+        <tbody>{data.rows.map((row, index) => <tr key={index}>{data.columns.map((column) => {
+          const value = Object.hasOwn(row, column) ? row[column] : null;
+          return <td key={column}>{value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)}</td>;
+        })}</tr>)}</tbody></table></div>
+      {!data.rows.length && <Notice>No rows match your search.</Notice>}
+      <div className="pagination"><span>Page {page} of {number.format(pages)}</span><button className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /> Previous</button><button className="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next <ChevronRight size={17} /></button></div>
+    </>}
+  </section>;
+}
+
+function Space({ repo, toast }) {
+  const [revision, refresh] = useState(0);
+  const { data, error } = useResource(spaceApi(repo.name, `?refresh=${revision}`));
+  const [busy, setBusy] = useState(false);
+  const [logs, setLogs] = useState(null);
+  const action = async (name, operation) => {
+    setBusy(true);
+    try {
+      const result = await post(spaceApi(name, `/${operation}`));
+      if (operation === "duplicate") toast({ message: `Space duplicated in ${timing(result.computeMs)}. Live in ${timing(result.readyMs)}.`, href: result.url, label: "Open duplicate" });
+      else if (operation === "up") toast({ message: `Space live in ${timing(result.readyMs)}.`, href: result.url, label: "Open Space" });
+      else toast({ message: "Space stopped." });
+      refresh((value) => value + 1);
+    } catch (cause) {
+      toast({ message: cause.message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (error) return <Notice error>{error}</Notice>;
+  if (!data) return <Notice>Checking Space status…</Notice>;
+  const running = data.status === "running" && data.url;
+  const hasSandbox = data.sandboxId || data.reserved;
+  return <section className="panel">
+    <div className="panel-heading space-toolbar">
+      <span className="space-status"><i className={running ? "live" : ""} /> {data.status}</span>
+      {running && <a className="button" href={data.url} target="_blank" rel="noreferrer">Open app <ArrowUpRight size={17} /></a>}
+      {hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> Stop Space</button>
+        : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>}
+      {running && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
+      {running && <button className="button" disabled={busy} onClick={async () => {
+        try { setLogs((await request(spaceApi(repo.name, "/logs"))).logs || "No service output yet."); }
+        catch (cause) { toast({ message: cause.message, error: true }); }
+      }}><Terminal size={17} /> Logs</button>}
+    </div>
+    {busy && <Notice>Waiting for Archil…</Notice>}
+    {running ? <iframe className="space-frame" src={data.url} title={repo.title} sandbox="allow-forms allow-scripts allow-same-origin" /> : <Notice>Start this Space to open its app.</Notice>}
+    {data.duplicates?.map((copy) => <div key={copy.name} className="file-row">
+      <span><GitFork size={17} /> {copy.name}</span>
+      {copy.url && <a href={copy.url} target="_blank" rel="noreferrer">Open <ArrowUpRight size={15} /></a>}
+      <button className="button" disabled={busy} onClick={() => action(copy.name, "down")}>Stop copy</button>
+    </div>)}
+    {logs !== null && <pre className="logs">{logs}</pre>}
+  </section>;
+}
+
+function RepoPage({ name, toast }) {
+  const { data: repo, error } = useResource(repoApi(name));
+  const [selected, setSelected] = useState("");
+  const [forking, setForking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [likes, setLikes] = useState(null);
+  if (error) return <main className="wrap detail"><Notice error>{error}</Notice><a href="/">Back to the hub</a></main>;
+  if (!repo) return <main className="wrap detail"><Notice>Loading repository…</Notice></main>;
+  const tabs = {
+    ...(repo.type === "space" ? { app: "App" } : repo.type === "dataset" ? { dataset: "Dataset viewer" } : {}),
+    card: `${groups[repo.type].one} card`, files: "Files and versions", commits: "Commits",
+  };
+  const tab = selected || Object.keys(tabs)[0];
+  const forkAction = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result = await post(repoApi(repo.name, "/fork"), { name: new FormData(event.target).get("name") });
+      setForking(false);
+      toast({ message: `Repository forked in ${timing(result.forkMs)}.`, href: repoUrl(result.name), label: "View fork" });
+    } catch (cause) {
+      toast({ message: cause.message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <main className="wrap detail">
+    <a href={`/?type=${repo.type}`} className="back"><ArrowLeft size={17} /> {groups[repo.type].label}</a>
+    <div className="repo-heading">
+      <div><div className="repo-title"><TypeIcon type={repo.type} size={23} /><h1>{repo.title}</h1></div>
+        <div className="repo-sub"><code>{repo.name}</code>{repo.task && <span className="chip">{repo.task}</span>}
+          {repo.forkedFrom && <a href={repoUrl(repo.forkedFrom)}><GitFork size={15} /> {repo.forkedFrom}</a>}
+        </div>
+        {repo.description && <p>{repo.description}</p>}
+      </div>
+      <div className="repo-actions">
+        <button className="button" aria-label={`Like this repo, ${likes ?? repo.likes} likes`} onClick={async () => {
+          try { setLikes((await post(repoApi(repo.name, "/like"))).likes); }
+          catch (cause) { toast({ message: cause.message, error: true }); }
+        }}><Heart size={17} /> {number.format(likes ?? repo.likes)}</button>
+        <button className="button primary" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork size={18} /> Fork</button>
+      </div>
+    </div>
+    {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" placeholder={`${repo.name}-copy`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
+    <div className="tabs detail-tabs" aria-label="Repository sections">
+      {Object.entries(tabs).map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "selected" : ""} onClick={() => setSelected(key)}>{label}</button>)}
+    </div>
+    {tab === "card" && <MarkdownCard repo={repo} />}
+    {tab === "files" && <Files repo={repo} />}
+    {tab === "commits" && <Commits repo={repo} />}
+    {tab === "dataset" && <Dataset repo={repo} />}
+    {tab === "app" && <Space repo={repo} toast={toast} />}
+  </main>;
+}
+
+function App() {
+  const [toast, setToast] = useState(null);
+  const params = new URLSearchParams(window.location.search);
+  const type = Object.hasOwn(groups, params.get("type")) ? params.get("type") : "";
+  const query = (params.get("q") || "").trim();
+  const repo = /^\/repo\/([a-z0-9-]+)\/?$/.exec(window.location.pathname);
+  return <>
+    <Header type={type} initialQuery={query} />
+    {repo ? <RepoPage name={repo[1]} toast={setToast} /> : <Catalog type={type} query={query} />}
+    <footer className="wrap footer"><Brand /><span>Models, datasets, and Spaces on Archil.</span></footer>
+    {toast && <aside className={`toast${toast.error ? " toast-error" : ""}`} role={toast.error ? "alert" : "status"}>
+      <div>{toast.message}{toast.href && <a href={toast.href}>{toast.label} <ArrowRight size={16} /></a>}</div>
+      <button aria-label="Dismiss" onClick={() => setToast(null)}><X size={18} /></button>
+    </aside>}
+  </>;
+}
+
+createRoot(document.getElementById("root")).render(<App />);

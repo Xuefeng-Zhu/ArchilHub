@@ -2,3 +2,6 @@ node_modules
 .hf-data
 *.log
 web/node_modules
+switch-astra.sh
+switch.log
+web/dist/
