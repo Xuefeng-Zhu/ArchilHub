@@ -73,7 +73,7 @@ function TypeIcon({ type, size = 19 }) {
 
 function Widget({ fork }) {
   return <div className="hero-widget">
-    <div className="widget-heading"><GitFork size={17} /> Copy-on-write forks</div>
+    <div className="widget-heading"><GitFork size={17} /> {fork?.backend === "disk" ? "Git forks on Archil disk" : "Copy-on-write forks"}</div>
     <div className="widget-track"><span /><span /><span /></div>
     <div className="widget-footer">
       {fork ? <><strong>{timing(fork.forkMs)}</strong><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
@@ -260,7 +260,11 @@ function Space({ repo, toast }) {
       }}><Terminal size={17} /> Logs</button>}
     </div>
     {busy && <Notice>Waiting for Archil…</Notice>}
-    {running ? <iframe className="space-frame" src={data.url} title={repo.title} sandbox="allow-forms allow-scripts allow-same-origin" /> : <Notice>Start this Space to open its app.</Notice>}
+    {running ? <iframe className="space-frame" src={data.url} title={repo.title} sandbox="allow-forms allow-scripts allow-same-origin" /> :
+      repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>
+        <Notice>Serverless preview · Each submission runs on Archil. Start a sandbox for a public link.</Notice>
+        <iframe className="space-frame" src={spaceApi(repo.name, "/preview")} title="Serverless Mood Meter" sandbox="allow-forms" />
+      </> : <Notice>Start this Space to open its app.</Notice>}
     {data.duplicates?.map((copy) => <div key={copy.name} className="file-row">
       <span><GitFork size={17} /> {copy.name}</span>
       {copy.url && <a href={copy.url} target="_blank" rel="noreferrer">Open <ArrowUpRight size={15} /></a>}
@@ -289,7 +293,7 @@ function RepoPage({ name, toast }) {
     try {
       const result = await post(repoApi(repo.name, "/fork"), { name: new FormData(event.target).get("name") });
       setForking(false);
-      toast({ message: `Repository forked in ${timing(result.forkMs)}.`, href: repoUrl(result.name), label: "View fork" });
+      toast({ message: `${result.backend === "disk" ? "Git branch created on Archil disk" : "Archil Git repository forked"} in ${timing(result.forkMs)}.`, href: repoUrl(result.name), label: "View fork" });
     } catch (cause) {
       toast({ message: cause.message, error: true });
     } finally {

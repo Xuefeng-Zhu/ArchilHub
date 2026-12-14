@@ -30,7 +30,7 @@ async function collect(path, base, files) {
   const info = await stat(path);
   if (info.isDirectory()) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.name === ".git" || entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".hf-data" || entry.isSymbolicLink()) continue;
       await collect(join(path, entry.name), base, files);
     }
   } else if (info.isFile()) {

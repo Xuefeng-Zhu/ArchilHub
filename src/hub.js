@@ -223,7 +223,11 @@ async function findOwned(space, current) {
     const sandbox = space.sandboxId
       ? await archil.sandboxes.get(space.sandboxId)
       : (await archil.sandboxes.list({ name: space.sandboxName, labels: { archilhub: current.owner } }))[0];
-    return sandbox?.status === "deleted" ? null : sandbox || null;
+    if (!sandbox || sandbox.status === "deleted") return null;
+    if (sandbox.labels?.archilhub !== current.owner || sandbox.name !== space.sandboxName) {
+      throw fail("Sandbox ownership could not be verified.", 409);
+    }
+    return sandbox;
   } catch (error) {
     if (error.status === 404) return null;
     throw error;

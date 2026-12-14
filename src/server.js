@@ -4,6 +4,7 @@ import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import * as hub from "./hub.js";
+import { previewMoodMeter } from "./archil-storage.js";
 
 const app = express();
 const api = express.Router();
@@ -76,6 +77,10 @@ api.post("/repos/:name/like", route(async ({ params }, res) => res.json({ likes:
 api.post("/repos/:name/fork", route(async ({ params, body }, res) => res.status(201).json(await hub.forkRepo(params.name, body?.name))));
 
 api.get("/spaces/:name", route(async ({ params }, res) => res.json(await hub.spaceStatus(params.name))));
+api.get("/spaces/:name/preview", route(async ({ params, query }, res) => {
+  res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox allow-forms");
+  res.type("html").send(await previewMoodMeter(hub.getRepo(params.name), query.text));
+}));
 api.get("/spaces/:name/logs", route(async ({ params }, res) => res.json({ logs: await hub.spaceLogs(params.name) })));
 api.post("/spaces/:name/up", route(async ({ params }, res) => res.status(201).json(await hub.startSpace(params.name))));
 api.post("/spaces/:name/duplicate", route(async ({ params, body }, res) => {

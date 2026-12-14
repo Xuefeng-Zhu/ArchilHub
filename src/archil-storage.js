@@ -252,3 +252,27 @@ export async function pushStorage(repo, cwd) {
   await git(["push", "--", creds.remoteUrl, `HEAD:${repo.defaultBranch}`], { cwd, env: creds.env });
   return (await git(["rev-parse", "HEAD"], { cwd })).stdout.trim();
 }
+
+// Only the bundled demo can run with access to the repository disk.
+export async function previewMoodMeter(repo, text) {
+  if (repo.backend !== "disk" || repo.type !== "space" || repo.name !== "hf-mood-meter") {
+    throw fail("Serverless preview is available for the disk-backed Mood Meter demo only.", 404);
+  }
+  const { readFile } = await import("node:fs/promises");
+  const digest = createHash("sha256").update(await readFile(new URL("../scripts/app.py", import.meta.url))).digest("hex");
+  const query = text === undefined ? "" : "?" + new URLSearchParams({ text: String(text).slice(0, 500) });
+  return diskExec(repo, `set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+${gitDir} show ${quote(ref(repo) + ":app.py")} > "$work/app.py"
+cd "$work"
+echo "${digest}  app.py" | sha256sum -c - >/dev/null
+PORT=8080 python3 -I app.py &
+pid=$!
+trap 'kill "$pid" || true; rm -rf "$work"' EXIT
+for i in $(seq 1 30); do
+  curl -fs --max-time 2 ${quote("http://127.0.0.1:8080/" + query)} && exit 0
+  sleep 0.1
+done
+exit 1`);
+}
