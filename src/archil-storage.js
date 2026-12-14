@@ -238,11 +238,15 @@ export async function logStorage(repo) {
 
 async function diskFile(repo, path) {
   const disk = await transferDisk(repo);
-  const key = randomUUID();
+  const key = `exports/${randomUUID()}`;
+  // Reap expired transfers left by a previous server shutdown.
+  const exportFile = `mkdir -p /mnt/archil/exports
+find /mnt/archil/exports -maxdepth 1 -type f -mmin +10 -delete 2>/dev/null || true
+cp "files/$oid" /mnt/archil/${key}`;
   const output = await diskExec(repo, `set -eu
 oid=$(${gitDir} rev-parse --verify ${quote(`${ref(repo)}:${path}`)} 2>/dev/null || true)
 [ -f "files/$oid" ] || exit 0
-${repo.branch ? `cp "files/$oid" /mnt/archil/${key}` : ""}
+${repo.branch ? exportFile : ""}
 printf '%s' "$oid"`);
   if (!/^[a-f0-9]{40}$/.test(output)) throw fail("File not found.", 404);
   return { disk, key: repo.branch ? key : diskKey(output) };
