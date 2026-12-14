@@ -372,6 +372,44 @@ function Comparison({ repo, toast }) {
   </section>;
 }
 
+function Copy({ value, label = "Copy" }) {
+  const [state, setState] = useState("");
+  return <button className="button" onClick={async () => {
+    try { await navigator.clipboard.writeText(value); setState("Copied"); }
+    catch { setState("Clipboard unavailable"); }
+    setTimeout(() => setState(""), 2000);
+  }}>{state || label}</button>;
+}
+
+// Git blob IDs of the verified Signal Mini release, including its tokenizer.
+const signalFiles = {
+  "config.json": "b57fe5dfcb8ec3f9bab35ed427c3434e3c7dd1ba",
+  "model.safetensors": "5313b50205da6dcde2d9bf93d7881abcd22b2883",
+  "tokenizer_config.json": "3ed34255a7cb8e6706a8bb21993836e99e7b959f",
+  "vocab.txt": "fb140275c155a9c7c5a3b3e0e77a9e839594a938",
+};
+
+function UseModel({ repo }) {
+  const { data } = useResource(repoApi(repo.name, "/tree"));
+  const compatible = data && Object.entries(signalFiles).every(([name, oid]) =>
+    data.some(file => file.name === name && file.oid === oid));
+  const commands = `node bin/ahub.js clone ${repo.name} ./${repo.name}
+cd ${repo.name}` + (compatible ? `
+python - <<'PYTHON'
+from transformers import pipeline
+classify = pipeline("text-classification", model=".", tokenizer=".")
+print(classify("A witty, beautifully acted comedy."))
+PYTHON` : "");
+  return <details className="panel evidence">
+    <summary>Use this model</summary>
+    {repo.expiresAt ? <p>Temporary public refs are available through Files and versions. Clone the permanent source from its operator workspace.</p> : <>
+      <p>Run from the prepared hub workspace.{compatible && " Install PyTorch and Transformers first."}</p>
+      <pre className="logs">{commands}</pre>
+      <Copy value={commands} label="Copy commands" />
+    </>}
+  </details>;
+}
+
 function RepoPage({ name, toast }) {
   const { data: repo, error } = useResource(repoApi(name));
   const [selected, setSelected] = useState(new URLSearchParams(location.search).get("tab"));
@@ -420,6 +458,7 @@ function RepoPage({ name, toast }) {
     </div>
     {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
     {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
+    {repo.type === "model" && <UseModel repo={repo} />}
     {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
     <div className="tabs detail-tabs" aria-label="Repository sections">
       {Object.entries(tabs).map(([key, label]) => <button key={key} aria-pressed={tab === key} className={tab === key ? "selected" : ""} onClick={() => setSelected(key)}>{label}</button>)}
