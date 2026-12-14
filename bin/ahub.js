@@ -12,6 +12,7 @@ const help = `ArchilHub · models, datasets, and Spaces on Archil
   ahub upload <repo> <path...> [-m <message>]
   ahub ls <repo> [directory]
   ahub fork <repo> <newname>
+  ahub finetune <repo>
   ahub clone <repo> [directory]
   ahub push <repo> [directory]
   ahub dataset head <repo> [file] [-n 10]
@@ -55,6 +56,9 @@ async function main() {
   });
   if (values.help || !command) return console.log(help);
   switch (command) {
+    case "finetune":
+      presence(args, 1);
+      return console.log(await hub.fineTune(args[0]));
     case "deploy":
       presence(args, 0);
       return (await import("../scripts/deploy.js")).deploy();

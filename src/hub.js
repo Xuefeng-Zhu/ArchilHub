@@ -6,7 +6,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   archil, cloneStorage, commitStorage, createStorage, downloadStorage, elapsed, fail,
-  forkStorage, generateWeights, logStorage, pushStorage, quote, readStorage, treeStorage, withBundle,
+  forkStorage, generateWeights, logStorage, pushStorage, quote, readStorage, treeStorage, withBundle, trainHead,
 } from "./archil-storage.js";
 import { datasetPage, parseDataset } from "./dataset.js";
 
@@ -215,7 +215,7 @@ export function forkRepo(input, newName) {
     charge(current, "forkTimes", 20);
     const storage = isPublic ? await demo.fork(source, name) : await forkWithTransferDisk(current, source, name);
     const fork = {
-      ...source, ...storage, name, title: name, forkedFrom: source.name,
+      ...source, ...storage, name, title: name, forkedFrom: source.name, forkHead: source.head,
       createdAt: now(), updatedAt: now(), likes: 0, downloads: 0,
     };
     if (isPublic) {
@@ -560,4 +560,87 @@ export async function reapPublic(now = Date.now()) {
       }
     }
   });
+}
+
+export async function fineTune(input) {
+  const parent = lookup(input);
+  if (isPublic || demo.mounted) throw fail("Training requires an operator workspace.", 403);
+  if (parent.type !== "model" || parent.backend !== "disk" || parent.task !== "Text classification" || !parent.head) {
+    throw fail("Choose a committed disk-backed DistilBERT classifier.");
+  }
+  const name = parent.name.slice(0, 33) + "-tune-" + randomUUID().slice(0, 8);
+  const child = await forkRepo(input, name);
+  const { weights, examples, steps, before, after, trainMs } = await trainHead(child);
+  const markdown = `---
+license: ${child.license || "apache-2.0"}
+pipeline_tag: text-classification
+---
+# Movie review fine-tune
+
+Parent [${parent.name}](/repo/${parent.name}) at \`${child.head}\`. The encoder is frozen.
+The hub loads the updated linear head from \`classifier.safetensors\` over the original checkpoint.
+
+## Training
+
+${steps} full-batch SGD steps at learning rate 0.01 on ${examples.length} hand-written movie reviews.
+Training cross-entropy fell from ${before.toFixed(5)} to ${after.toFixed(5)}. No held-out evaluation.
+The Archil branch took ${child.forkMs} ms and CPU training including feature extraction took ${trainMs} ms.
+
+## Examples
+
+${examples.map(([text, label]) => "- " + (label ? "Positive" : "Negative") + " — " + text).join("\n")}
+`;
+  const start = performance.now();
+  const result = await change(async current => {
+    const repo = lookup(name, current);
+    if (repo.head !== child.head) throw fail("Training branch changed.", 409);
+    const { commit } = await commitStorage(repo, [
+      { path: "classifier.safetensors", content: Buffer.from(weights, "base64") },
+      { path: "README.md", content: Buffer.from(markdown) },
+    ], "Fine-tune sentiment classifier on eight movie reviews");
+    repo.head = commit;
+    repo.updatedAt = now();
+    repo.description = "Sentiment classifier fine-tuned on eight movie reviews.";
+    return { commit, commitMs: elapsed(start) };
+  });
+  return { name, forkMs: child.forkMs, trainMs, steps, before, after, ...result };
+}
+
+// Only descend into changed trees. No blob contents are needed, even for large models.
+export async function lineage(input) {
+  const current = state();
+  const repos = Object.values(current.repos);
+  let root = lookup(input, current);
+  while (current.repos[root.forkedFrom]) root = current.repos[root.forkedFrom];
+  const trees = new Map();
+  function tree(repo, folder) {
+    if (!repo?.head) return [];
+    const key = repo.head + ":" + folder;
+    if (!trees.has(key)) trees.set(key, treeStorage(repo, folder));
+    return trees.get(key);
+  }
+  async function compare(before, after, folder, changes) {
+    if (before?.head === after?.head) return;
+    const [left, right] = await Promise.all([tree(before, folder), tree(after, folder)]);
+    const old = new Map(left.map(f => [f.path, f]));
+    const next = new Map(right.map(f => [f.path, f]));
+    for (const path of new Set([...old.keys(), ...next.keys()])) {
+      const a = old.get(path), b = next.get(path);
+      if (a?.oid && a.oid === b?.oid && a.mode === b.mode) continue;
+      if (a?.type === "tree" || b?.type === "tree") {
+        await compare(a?.type === "tree" ? before : null, b?.type === "tree" ? after : null, path, changes);
+      }
+      if (a?.type === "blob" || b?.type === "blob") {
+        changes.push({ path, bytes: b?.size ?? a?.size, deleted: b?.type !== "blob" });
+      }
+    }
+  }
+  async function build(repo, parent) {
+    const changes = [];
+    if (parent) await compare(repo.forkHead ? { ...repo, head: repo.forkHead } : parent, repo, "", changes);
+    const children = [];
+    for (const child of repos.filter(r => r.forkedFrom === repo.name).reverse()) children.push(await build(child, repo));
+    return { name: repo.name, forkMs: repo.forkMs, createdAt: repo.createdAt, changes, children };
+  }
+  return build(root);
 }

@@ -456,7 +456,7 @@ const signalFiles = {
 
 function UseModel({ repo }) {
   const { data } = useResource(repoApi(repo.name, "/tree"));
-  const compatible = data && Object.entries(signalFiles).every(([name, oid]) =>
+  const compatible = data && !data.some(f => f.name === "classifier.safetensors") && Object.entries(signalFiles).every(([name, oid]) =>
     data.some(file => file.name === name && file.oid === oid));
   const commands = `node bin/ahub.js clone ${repo.name} ./${repo.name}
 cd ${repo.name}` + (compatible ? `
@@ -512,6 +512,40 @@ function Inference({ repo }) {
   </section>;
 }
 
+function Lineage({ repo }) {
+  const { data, error } = useResource(repoApi(repo.name, "/lineage"));
+  if (error) return <Notice error>{error}</Notice>;
+  if (!data) return <Notice>Comparing repository trees…</Notice>;
+  function branch(node, root = false) {
+    const files = node.changes;
+    const tuned = files.some(f => !f.deleted && f.path === "classifier.safetensors");
+    const kind = root ? "Source" : tuned ? "Fine-tune" : files.some(f => f.path.startsWith("notes/")) ? "Notes" : "Fork";
+    return <li key={node.name}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
+        {!root && <CornerDownRight className="text-secondary" />}
+        <a className="font-medium" href={repoUrl(node.name)}>{node.name}</a>
+        <span className="chip">{kind}</span>
+        {node.name === repo.name && <span className="text-secondary text-xs">Current</span>}
+        {!root && <span className="sm:ml-auto text-xs text-secondary">
+          {date.format(new Date(node.createdAt))} · {timing(node.forkMs)} · {files.length} {files.length === 1 ? "file" : "files"} · {number.format(files.reduce((sum, f) => sum + f.bytes, 0))} B
+        </span>}
+      </div>
+      {files.length > 0 && <div className="ml-7 pb-3 flex flex-wrap gap-x-4 text-secondary text-xs">
+        {files.map(f => <span key={f.path}>{f.path} · {f.deleted ? "deleted" : fileSize(f.bytes)}</span>)}
+      </div>}
+      {node.children.length > 0 && <ul className="border-l ml-1 sm:ml-3 pl-2 sm:pl-5 divide-y">{node.children.map(child => branch(child))}</ul>}
+    </li>;
+  }
+  return <section className="panel">
+    <h2 className="panel-heading">Repository lineage</h2>
+    <ul className="px-4 pb-3">{branch(data, true)}</ul>
+    {repo.type === "model" && repo.task === "Text classification" && <div className="border-t p-4 flex gap-3 items-center flex-wrap">
+      <strong>Fine-tune</strong><span className="text-secondary">Operator CLI</span>
+      <code>ahub finetune {repo.name}</code><Copy value={"ahub finetune " + repo.name} />
+    </div>}
+  </section>;
+}
+
 function RepoPage({ name, toast }) {
   const { data: repo, error } = useResource(repoApi(name));
   const params = new URLSearchParams(location.search);
@@ -527,7 +561,7 @@ function RepoPage({ name, toast }) {
   if (!repo) return <main className="wrap detail"><Notice>Loading repository…</Notice></main>;
   const tabs = {
     ...(repo.type === "space" ? { app: "App" } : repo.type === "dataset" ? { dataset: "Dataset viewer", sql: "SQL Console" } : {}),
-    card: `${groups[repo.type].one} card`, files: "Files and versions", commits: "Commits",
+    card: `${groups[repo.type].one} card`, files: "Files and versions", commits: "Commits", lineage: "Lineage",
   };
   const tab = Object.hasOwn(tabs, selected) ? selected : Object.keys(tabs)[0];
   const forkAction = async (event) => {
@@ -567,7 +601,7 @@ function RepoPage({ name, toast }) {
       </div>
     </div>
     {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
-    {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
+    {tab === "card" && repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
     {repo.type === "model" && <UseModel repo={repo} />}
     {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><Button variant="default" disabled={busy}>{busy ? "Forking…" : "Create fork"}</Button></form>}
     <div className="tabs" aria-label="Repository sections">
@@ -580,6 +614,7 @@ function RepoPage({ name, toast }) {
     {tab === "card" && <MarkdownCard repo={repo} />}
     {tab === "files" && <Files repo={repo} />}
     {tab === "commits" && <Commits repo={repo} />}
+    {tab === "lineage" && <Lineage repo={repo} />}
     {tab === "sql" && <SqlConsole repo={repo} />}
     {tab === "dataset" && <Dataset repo={repo} initialFile={params.get("file") || ""} />}
     {tab === "app" && <Space repo={repo} toast={toast} />}

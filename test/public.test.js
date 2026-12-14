@@ -47,6 +47,9 @@ test("public Git refs, rolling quota, sandbox cap and expiry", async t => {
   await assert.rejects(hub.uploadFiles(model.name, files, "note", true), { status: 409 });
   assert.equal(git("show", model.name + ":notes/experiment.md"), files[0].content);
   assert.equal(git("ls-tree", head, "notes"), "");
+  const tree = await hub.lineage(model.name);
+  assert.equal(tree.name, "hf-model");
+  assert.deepEqual(tree.children[0].changes, [{ path: "notes/experiment.md", bytes: 16, deleted: false }]);
   assert.equal(await hub.card(model.name), "demo");
   const restarted = await import("../src/hub.js?restart");
   for (let i = 0; i < 19; i++) {
