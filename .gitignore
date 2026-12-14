@@ -1,0 +1,4 @@
+node_modules
+.hf-data
+*.log
+web/node_modules
