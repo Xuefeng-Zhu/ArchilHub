@@ -1,0 +1,163 @@
+@import "tailwindcss";
+
+@theme {
+  --color-foreground: #191d23;
+  --color-secondary: #59636f;
+  --color-primary: #145bc2;
+  --color-muted: #f5f7f9;
+  --color-border: #dce1e6;
+  --radius-md: 6px;
+  --text-sm: 0.875rem;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-[#fcfcfd] text-foreground text-sm tabular-nums; overflow-wrap: anywhere; }
+  #root { @apply flex min-h-screen flex-col; }
+  main { @apply flex-1 py-9; }
+  h1 { @apply text-2xl font-semibold tracking-tight; }
+  h2 { @apply text-base font-semibold; }
+  a { @apply text-primary; }
+  a:hover { text-decoration: underline; }
+  button, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  input { @apply min-w-0 h-8 rounded-md border px-3 bg-white font-normal; }
+  input::placeholder { @apply text-secondary; }
+  .lucide { @apply size-4 shrink-0; }
+  code, pre { @apply font-mono text-[13px]; }
+  summary { @apply font-medium; }
+}
+
+@layer components {
+  .wrap { width: min(1120px, 100% - 80px); margin-inline: auto; }
+  .top-inner { @apply flex items-center justify-between gap-8 py-4; }
+  .top-inner a, .footer a { text-decoration: none; }
+  .global-search { @apply relative flex flex-1 items-center mr-auto max-w-md; }
+  .global-search input { @apply h-9 w-full pl-9 bg-muted focus:bg-white; }
+  nav a, .back, .repo-sub a, .space-status, .toast a { @apply inline-flex items-center gap-2; }
+  nav a { @apply font-medium text-foreground hover:text-primary; }
+  nav a[aria-current] { @apply text-primary; }
+  .footer { @apply flex items-center justify-between gap-4 py-6 text-secondary text-xs border-t; }
+  .footer a { @apply text-sm text-secondary; }
+  .footer svg { @apply size-5; }
+  .filters { @apply flex flex-wrap gap-2 mt-6 mb-3; }
+  .filters button:last-child { @apply ml-auto; }
+  .panel { @apply rounded-md border bg-white; }
+  .repo-row {
+    @apply grid gap-4 items-center px-5 py-4 border-t text-secondary;
+    grid-template-columns: minmax(0, 1fr) 20% 14% 10% 7% 9%;
+  }
+  .repo-row:not(.row-labels):hover, .file-row:not(.row-labels):hover, tbody tr:hover { @apply bg-muted; }
+  .repo-name { @apply flex items-center gap-3 font-semibold text-base; }
+  .type-icon { @apply inline-grid place-items-center shrink-0 size-8 rounded-md bg-muted border text-secondary; }
+  .metric { @apply inline-flex items-center justify-end gap-1 font-mono text-[13px] text-foreground; }
+  .metric svg { @apply text-secondary; }
+  .row-labels { @apply bg-muted text-secondary font-medium text-xs py-2 border-t-0; }
+  .repo-row.row-labels { @apply rounded-t-md; }
+  .row-labels span:nth-child(n+4) { @apply text-right; }
+  .provenance { @apply text-secondary my-3 space-y-1; }
+  .provenance code { @apply text-foreground; }
+  .provenance a { @apply font-mono text-[13px]; }
+  .back { @apply text-secondary mb-4; }
+  .repo-heading { @apply flex justify-between gap-4 flex-wrap mb-5; }
+  .repo-title, .repo-sub, .repo-actions, .panel-heading, .fork-form, .runtime-bar,
+  .dataset-summary, .pagination { @apply flex items-center flex-wrap gap-2; }
+  .repo-title { @apply gap-3; }
+  .repo-sub { @apply my-2 text-secondary gap-3; }
+  .repo-sub button { @apply h-7 text-xs px-2; }
+  .repo-actions { @apply self-start; }
+  .chip { @apply border rounded-md text-secondary text-xs px-2 py-0.5; }
+  .tabs { @apply flex gap-6 border-b mt-5 mb-4 overflow-auto; }
+  .tabs a { @apply whitespace-nowrap text-secondary font-medium border-b-2 border-transparent py-3 hover:text-foreground no-underline; }
+  .tabs .selected { @apply text-foreground border-primary; }
+  .panel-heading { @apply px-4 py-3 bg-muted rounded-t-md font-medium border-b; }
+  .metadata { @apply flex flex-wrap gap-x-8 gap-y-2 border-b py-3 px-5; }
+  dt { @apply text-xs text-secondary; }
+  .markdown { @apply max-w-[720px] mx-auto py-6 px-5 text-base leading-7; }
+  .markdown :is(h1,h2,h3) { @apply font-semibold mt-6 mb-3; }
+  .markdown h2 { @apply text-xl; }
+  .markdown > :first-child { @apply mt-0; }
+  .markdown :is(p,ol,ul,pre,blockquote) { @apply my-4; }
+  .markdown ul { @apply list-disc pl-6; }
+  .markdown ol { @apply list-decimal pl-6; }
+  .markdown blockquote { @apply border-l-2 pl-4 text-secondary; }
+  .markdown code { @apply bg-muted px-1 rounded-sm; }
+  .markdown pre, .logs { @apply overflow-auto bg-muted p-4 rounded-md my-3; }
+  .fork-form { @apply my-4; }
+  .fork-form input { @apply grow; }
+  .evidence { @apply my-3 px-4 py-3 space-y-3; }
+  .comparison, .runtimes { @apply grid gap-4 md:grid-cols-2; }
+  .comparison > div { @apply space-y-1; }
+  .file-row, .commit-row { @apply grid gap-3 items-center px-4 py-3 border-t; grid-template-columns: 1fr 92px 96px 24px; }
+  .commit-row { grid-template-columns: 16px 1fr auto auto; }
+  .commit-row p, .file-row code { @apply text-secondary; }
+  .file-row > :first-child { @apply flex items-center gap-2 text-left; }
+  .file-row button, .breadcrumbs button { @apply text-primary hover:underline; }
+  .file-row.row-labels { @apply border-t-0 py-2; }
+  .file-size { @apply text-right font-mono text-[13px]; }
+  .dataset-controls, .dataset-summary { @apply justify-between; }
+  .dataset-controls form { @apply flex items-center flex-wrap gap-2; }
+  .dataset-summary { @apply px-4 pt-3; }
+  .stats { @apply px-4 pb-3 text-secondary; }
+  .stats li { @apply flex flex-wrap gap-2 mt-2; }
+  .table-overflow { @apply max-h-[58vh] overflow-auto border-y; }
+  table { @apply w-full border-separate border-spacing-0 text-left; }
+  th, td { @apply border-b px-4 py-2 min-w-24 max-w-96; }
+  th { @apply sticky top-0 bg-muted font-medium; }
+  [data-type=number] { @apply text-right; }
+  .pagination { @apply justify-end p-3; }
+  .pagination span { @apply mr-auto; }
+  .runtimes { @apply gap-0; }
+  .runtimes > div { @apply min-w-0 border-t; }
+  .runtimes > div:only-child { @apply col-span-full; }
+  .runtime-bar { @apply gap-x-4 py-2 px-4 text-[13px] border-b; }
+  .space-status i { @apply size-2 rounded-full bg-secondary; }
+  .space-status .live { @apply bg-primary; }
+  .space-frame { @apply w-full h-[65vh] min-h-96; }
+  .notice { @apply py-4 px-4 text-secondary; }
+  .toast { @apply fixed bottom-4 right-4 flex items-center gap-3 border rounded-md bg-white py-3 px-4 max-w-[min(440px,90vw)]; }
+  .toast a { @apply ml-2; }
+  .error, .toast-error { @apply font-medium text-foreground border-l-2 border-foreground; }
+}
+
+@media (max-width: 900px) {
+  .wrap { width: calc(100% - 40px); }
+  .top-inner { @apply flex-wrap gap-4; }
+  .global-search { @apply order-last basis-full max-w-none; }
+  .repo-row { @apply gap-2 px-3 text-[13px]; }
+  .repo-name { @apply text-sm gap-2; }
+}
+@media (max-width: 760px) {
+  main { @apply py-6; }
+  .repo-row.row-labels { display: none; }
+  .repo-row { grid-template-columns: 1fr auto auto auto; @apply gap-x-3; }
+  .repo-row:nth-child(2) { border: none; }
+  .repo-name, .task { @apply col-span-full; }
+  .metric { @apply text-xs; }
+  .repo-title h1 { @apply text-xl; }
+  .tabs { @apply gap-4 text-[13px]; }
+  .file-row { grid-template-columns: minmax(0,1fr) 80px 20px; @apply px-3 gap-2; }
+  .file-row code { grid-row: 2; @apply pl-6; }
+  .file-row.row-labels span:nth-child(2) { display: none; }
+  .commit-row { grid-template-columns: 16px 1fr auto; }
+  .commit-row > div { @apply col-span-2; }
+  .commit-row code { grid-column: 2; }
+  .dataset-controls form { @apply w-full; }
+  .dataset-controls label { @apply w-full; }
+  .dataset-controls input { @apply flex-1; }
+  .pagination button { @apply px-2; }
+  .footer { @apply flex-wrap; }
+}
+@media (max-width: 560px) {
+  .wrap { width: calc(100% - 32px); }
+  .top-inner { @apply gap-3; }
+  .top-inner > a { @apply text-base; }
+  .top-inner > a svg { @apply size-5; }
+  .top-inner nav { @apply gap-2 text-xs; }
+  nav svg.lucide { display:none; }
+  .filters button { @apply px-2 gap-1 text-xs; }
+  .filters button > svg:first-child { display:none; }
+  .filters button:last-child { @apply ml-0; }
+  .repo-sub { @apply gap-2; }
+  .repo-row { @apply gap-x-2; }
+}

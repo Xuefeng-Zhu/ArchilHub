@@ -1,14 +1,16 @@
 import { forkTimings } from "../../src/fork-timings.js";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import ReactMarkdown from "react-markdown";
-import { parse as parseYaml } from "yaml";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Box, ChevronLeft, ChevronRight,
-  Database, File, FileText, Folder, GitCommitHorizontal, GitFork, Heart, Layers3, Play,
-  Search, Square, Terminal, X,
+  Database, File, Folder, GitCommitHorizontal, GitFork, Heart, Layers3, Play,
+  Search, Square, Terminal, X, ChevronDown, CornerDownRight, Download, Scale, ListFilter, ArrowDownWideNarrow, Copy as CopyIcon,
 } from "lucide-react";
-import "./style.css";
+import { Button } from "./components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
+import "./index.css";
+
+const CardContent = React.lazy(() => import("./card-content"));
 
 const groups = {
   model: { label: "Models", one: "Model", icon: Box },
@@ -49,74 +51,81 @@ function useResource(url, refresh = 0) {
 }
 
 function Brand() {
-  return <a href="/" className="brand"><span className="brand-mark"><Layers3 size={20} strokeWidth={2.5} /></span>Archil<span>Hub</span></a>;
+  return <a href="/" className="flex items-center gap-2 text-xl font-bold tracking-tight text-foreground">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="currentColor">
+      <path d="M0 25 11 3h6L6 25Zm10 0 9-18 3 6-6 12Zm10 0 4-8 4 8Z" />
+    </svg>ArchilHub
+  </a>;
 }
 
 function Header({ type, initialQuery }) {
-  return <header className="top">
+  return <header className="border-b bg-white">
     <div className="wrap top-inner">
       <Brand />
       <form action="/" className="global-search">
-        <Search size={17} aria-hidden="true" />
-        <input aria-label="Search the hub" name="q" defaultValue={initialQuery} placeholder="Search models, datasets, spaces…" />
+        <Search className="absolute left-3 text-secondary" />
+        <input type="search" aria-label="Search the hub" name="q" defaultValue={initialQuery} placeholder="Search models, datasets, spaces…" />
       </form>
-      <nav aria-label="Hub">
-        {Object.entries(groups).map(([key, group]) => <a key={key} href={`/?type=${key}`} aria-current={type === key ? "page" : undefined}>{group.label}</a>)}
+      <nav aria-label="Hub" className="flex items-center gap-5">
+        {Object.entries(groups).map(([key, group]) => <a key={key} href={searchUrlForType(key, initialQuery)} aria-current={type === key ? "page" : undefined}><group.icon />{group.label}</a>)}
       </nav>
     </div>
   </header>;
 }
 
-function TypeIcon({ type, size = 19 }) {
+function searchUrlForType(type, query) {
+  return "/" + searchUrl({ type, ...(query ? { q: query } : {}) });
+}
+
+function TypeIcon({ type }) {
   const Icon = groups[type].icon;
-  return <span className={`type-icon ${type}`}><Icon size={size} aria-hidden="true" /></span>;
+  return <span className="type-icon" title={groups[type].one}><Icon aria-label={groups[type].one} /></span>;
 }
 
 function Provenance({ fork }) {
   const { data } = useResource(fork.type === "model" && repoApi(fork.name, "/tree"));
   const model = weight(data);
   return <div className="provenance">
-    <strong>{fork.forkedFrom} → {fork.branch || fork.name}</strong>
-    <p>{fork.expiresAt ? "Temporary Git ref" : fork.branch ? "Checkpoint + branch" : "Git fork"} · {timing(fork.forkMs)}{model && ` · ${fileSize(model.size)} weights`}</p>
+    <p className="flex flex-wrap items-center gap-2">
+      <a href={repoUrl(fork.forkedFrom)}>{fork.forkedFrom}</a><ArrowRight />
+      <a href={repoUrl(fork.name)}>{fork.branch || fork.name}</a>
+    </p>
+    <p>{fork.expiresAt ? "Temporary Git ref" : fork.branch ? "Checkpoint + branch" : "Git fork"} <code>{fork.forkMs} ms</code> · {date.format(new Date(fork.createdAt))}{model && <code> · {fileSize(model.size)} weights</code>}</p>
     {fork.checkpoint && <p>Checkpoint <code>{fork.checkpoint}</code></p>}
-    <small>{forkTimings}</small>
+    <p className="font-mono text-xs">{forkTimings}</p>
   </div>;
-}
-
-function Widget({ fork }) {
-  return <div className="hero-widget">
-    <div className="widget-heading"><GitFork size={17} /> Copy-on-write forks</div>
-    {fork && <Provenance fork={fork} />}
-    <div className="widget-footer">
-      {fork ? <><a href={repoUrl(fork.name)}>View measured fork <ArrowUpRight size={14} /></a></> : <span>Fork a repo to see its live timing.</span>}
-    </div>
-  </div>;
-}
-
-function Card({ repo }) {
-  return <a className="repo-card" href={repoUrl(repo.name)}>
-    <div className="card-top"><TypeIcon type={repo.type} /><span className="kind">{groups[repo.type].one}</span><ArrowUpRight size={17} className="card-arrow" /></div>
-    <h3>{repo.title}</h3>
-    <p>{repo.description || repo.name}</p>
-    <div className="card-meta">
-      {repo.task && <span className="chip">{repo.task}</span>}
-      <span>{date.format(new Date(repo.updatedAt))}</span>
-    </div>
-    <div className="card-counts"><span title="Likes"><Heart size={15} /> {number.format(repo.likes)}</span><span title="Downloads"><ArrowDownToLine size={15} /> {number.format(repo.downloads)}</span></div>
-  </a>;
 }
 
 const featured = ["hf-signal-mini", "hf-diamonds", "hf-mood-meter"];
 const visible = repo => !/^hf-public-|test/i.test(repo.name);
 
-function Family({ repo, childrenByName }) {
+function Family({ repo, childrenByName, nested = false }) {
   const forks = childrenByName.get(repo.name) || [];
-  return <div className="family">
-    <Card repo={repo} />
-    {forks.length ? <details><summary>{forks.length} {forks.length === 1 ? "fork" : "forks"}</summary>
-      {forks.map(child => <Family key={child.name} repo={child} childrenByName={childrenByName} />)}
-    </details> : <small>0 forks</small>}
-  </div>;
+  const [open, setOpen] = useState(false);
+  return <>
+    <div className="repo-row">
+      <a className="repo-name" href={repoUrl(repo.name)} title={repo.title}>
+        {nested && <CornerDownRight className="text-secondary" />}
+        <TypeIcon type={repo.type} />
+        <span><span className="font-normal">archil/</span>{repo.name}</span>
+      </a>
+      <span className="task">{repo.task || "—"}</span>
+      <time>{date.format(new Date(repo.updatedAt))}</time>
+      <span className="metric" title="Downloads"><Download />{number.format(repo.downloads)}</span>
+      <span className="metric" title="Likes"><Heart />{number.format(repo.likes)}</span>
+      {forks.length ? <button className="metric hover:text-primary" aria-expanded={open} onClick={() => setOpen(!open)} aria-label={`${forks.length} forks of ${repo.name}`}>
+        <GitFork />{forks.length}<ChevronDown className={open ? "rotate-180" : ""} />
+      </button> : <span className="metric pr-5"><GitFork />0</span>}
+    </div>
+    {open && forks.map(child => <Family nested key={child.name} repo={child} childrenByName={childrenByName} />)}
+  </>;
+}
+
+function Filter({ label, value, onChange, entries, icon: Icon }) {
+  return <Select value={value || "_"} onValueChange={key => onChange(key === "_" ? "" : key)}>
+    <SelectTrigger aria-label={label}><Icon className="text-secondary" /><SelectValue /></SelectTrigger>
+    <SelectContent>{entries.map(([key, text]) => <SelectItem value={key} key={key}>{text}</SelectItem>)}</SelectContent>
+  </Select>;
 }
 
 function Catalog({ type, query }) {
@@ -125,7 +134,7 @@ function Catalog({ type, query }) {
   const [task, setTask] = useState("");
   const [license, setLicense] = useState("");
   const options = key => [...new Set((repos || []).map(repo => repo[key]).filter(Boolean))].sort();
-  const matches = (repo) => [repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
+  const matches = (repo) => ["archil/" + repo.name, repo.title, repo.description, repo.task].some((value) => value?.toLowerCase().includes(query.toLowerCase()));
   const filtered = (repos || []).filter((repo) => (!type || type === repo.type) && (!task || repo.task === task) && (!license || repo.license === license) && matches(repo) && (query || visible(repo)));
   if (sort) filtered.sort((a,b) => b[sort] - a[sort]);
   const names = new Set(filtered.map(repo => repo.name));
@@ -139,36 +148,29 @@ function Catalog({ type, query }) {
   const rank = repo => featured.includes(repo.name) ? featured.indexOf(repo.name) : featured.length;
   if (!sort) roots.sort((a, b) => rank(a) - rank(b));
   const latestFork = (repos || []).filter(visible).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).find((repo) => Number.isFinite(repo.forkMs) && (repo.branch || repo.backend === "hosted"));
-  return <main className="wrap">
-    <section className="hero">
-      <div className="hero-main">
-        <p className="hero-label"><span className="dot" /> AI assets on Archil</p>
-        <h1>Build on each<br />other’s work.</h1>
-        <p>Explore models, open datasets, and run interactive Spaces. Fork a repository to start your own version.</p>
-      </div>
-      <Widget fork={latestFork} />
-    </section>
-    <section className="catalog">
-      <div className="section-title"><h2>{query ? `Search results for “${query}”` : "Explore the hub"}</h2>{repos && <span>{number.format(filtered.length)} repositories</span>}</div>
-      <div className="tabs" aria-label="Repository types">
-        {[["", "All repos"], ...Object.entries(groups).map(([key, group]) => [key, group.label])].map(([key, label]) => (
-          <a key={key} className={type === key ? "selected" : ""} href={searchUrl({ ...(key ? { type: key } : {}), ...(query ? { q: query } : {}) })}>{label}</a>
-        ))}
-      </div>
-      <div className="filters">
-        <select className="button" aria-label="Sort repositories" value={sort} onChange={e => setSort(e.target.value)}>
-          <option value="">Featured</option><option value="likes">Most liked</option><option value="downloads">Most downloaded</option>
-        </select>
-        <select className="button" aria-label="Filter by task" value={task} onChange={e => setTask(e.target.value)}>
-          <option value="">All tasks</option>{options("task").map(value => <option key={value}>{value}</option>)}
-        </select>
-        <select className="button" aria-label="Filter by license" value={license} onChange={e => setLicense(e.target.value)}>
-          <option value="">All licenses</option>{options("license").map(value => <option key={value}>{value}</option>)}
-        </select>
-      </div>
-      {error ? <Notice error>{error}</Notice> : !repos ? <Notice>Loading repositories…</Notice>
-        : filtered.length ? <div className="grid-cards">{roots.map(repo => <Family key={repo.name} repo={repo} childrenByName={childrenByName} />)}</div>
-        : <Notice>{query ? "No repositories match your search." : "No repositories in this category yet."}</Notice>}
+  return <main className="wrap catalog">
+    <div className="flex items-center gap-3">
+      <h1>{query ? `Results for “${query}”` : type ? groups[type].label : "Repositories"}</h1>
+      {repos && <span className="text-secondary font-mono">{filtered.length}</span>}
+      {(type || query) && <a href="/">All repositories</a>}
+    </div>
+    <p className="mt-1 text-secondary">Browse models, datasets and Spaces. Archil forks repositories without copying their files up front.</p>
+    <div className="filters">
+      <Filter label="Filter by task" icon={ListFilter} value={task} onChange={setTask}
+        entries={[["_", "All tasks"], ...options("task").map(v => [v,v])]} />
+      <Filter label="Filter by license" icon={Scale} value={license} onChange={setLicense}
+        entries={[["_", "All licenses"], ...options("license").map(v => [v,v])]} />
+      <Filter label="Sort repositories" icon={ArrowDownWideNarrow} value={sort} onChange={setSort}
+        entries={[["_", "Featured"], ["likes","Most liked"], ["downloads","Most downloaded"]]} />
+    </div>
+    {error ? <Notice error>{error}</Notice> : !repos ? <Notice>Loading repositories…</Notice>
+      : filtered.length ? <div className="panel">
+        <div className="repo-row row-labels"><span>Repository</span><span>Task</span><span>Updated</span><span>Downloads</span><span>Likes</span><span>Forks</span></div>
+        {roots.map(repo => <Family key={repo.name} repo={repo} childrenByName={childrenByName} />)}
+      </div> : <Notice>No matching repositories. <a href="/">Clear filters</a></Notice>}
+    <section className="mt-8">
+      <h2 className="flex gap-2 items-center"><GitFork />Copy-on-write forks</h2>
+      {latestFork ? <Provenance fork={latestFork} /> : <p className="font-mono">{forkTimings}</p>}
     </section>
   </main>;
 }
@@ -177,29 +179,14 @@ function Notice({ children, error = false }) {
   return <div className={`notice${error ? " error" : ""}`} role={error ? "alert" : undefined}>{children}</div>;
 }
 
-function splitCard(raw) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!match) return { markdown: raw, metadata: {} };
-  try {
-    const metadata = parseYaml(match[1]);
-    return { markdown: raw.slice(match[0].length), metadata: metadata && typeof metadata === "object" ? metadata : {} };
-  } catch {
-    return { markdown: raw, metadata: {} };
-  }
-}
-
 function MarkdownCard({ repo }) {
   const { data, error } = useResource(repoApi(repo.name, "/card"));
   if (error) return <Notice error>{error}</Notice>;
   if (!data) return <Notice>Loading card…</Notice>;
   if (!data.markdown) return <Notice>This repository has no README yet.</Notice>;
-  const { markdown, metadata } = splitCard(data.markdown);
-  return <section className="panel">
-    <div className="panel-heading"><FileText size={18} /> README.md</div>
-    {Object.keys(metadata).length > 0 && <dl className="metadata">{Object.entries(metadata).map(([key, value]) =>
-      <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{Array.isArray(value) && value.every((item) => typeof item !== "object") ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}</dl>}
-    <div className="markdown"><ReactMarkdown>{markdown}</ReactMarkdown></div>
-  </section>;
+  return <React.Suspense fallback={<Notice>Rendering card…</Notice>}>
+    <CardContent data={data} />
+  </React.Suspense>;
 }
 
 function fileSize(size) {
@@ -218,16 +205,17 @@ function Files({ repo }) {
     <div className="panel-heading breadcrumbs">
       <span className="chip">{repo.defaultBranch}</span>
       <button onClick={() => setFolder("")}>Files</button>
-      {crumbs.map((crumb, index) => <React.Fragment key={index}><ChevronRight size={14} /><button onClick={() => setFolder(crumbs.slice(0, index + 1).join("/"))}>{crumb}</button></React.Fragment>)}
+      {crumbs.map((crumb, index) => <React.Fragment key={index}><ChevronRight /><button onClick={() => setFolder(crumbs.slice(0, index + 1).join("/"))}>{crumb}</button></React.Fragment>)}
     </div>
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading files…</Notice> : !data.length ? <Notice>This directory is empty.</Notice> :
-      <div>{data.map((entry) => <div className="file-row" key={entry.path}>
-        {entry.type === "tree" ? <button onClick={() => setFolder(entry.path)}><Folder size={17} /> {entry.name}</button>
+      <div><div className="file-row row-labels"><span>Name</span><span>Object ID</span><span className="text-right">Size</span></div>{data.map((entry) => <div className="file-row" key={entry.path}>
+        {entry.type === "tree" ? <button onClick={() => setFolder(entry.path)}><Folder /> {entry.name}</button>
           : repo.type === "dataset" && /[.](csv|jsonl|ndjson)$/i.test(entry.name)
-          ? <a className="viewer" href={searchUrl({ tab: "dataset", file: entry.path })}><File size={17} />{entry.name}</a>
-          : <span><File size={17} /> {entry.name}</span>}
+          ? <a className="viewer" href={searchUrl({ tab: "dataset", file: entry.path })}><File />{entry.name}</a>
+          : <span><File /> {entry.name}</span>}
+        <code title={entry.oid}>{entry.oid?.slice(0,8)}</code>
         <span className="file-size">{fileSize(entry.size)}</span>
-        {entry.type === "blob" && <a aria-label={`Download ${entry.name}`} title={`Download ${entry.name}`} href={repoApi(repo.name, `/download${searchUrl({ path: entry.path })}`)}><ArrowDownToLine size={18} /></a>}
+        {entry.type === "blob" && <a aria-label={`Download ${entry.name}`} title={`Download ${entry.name}`} href={repoApi(repo.name, `/download${searchUrl({ path: entry.path })}`)}><ArrowDownToLine /></a>}
       </div>)}</div>}
   </section>;
 }
@@ -235,10 +223,10 @@ function Files({ repo }) {
 function Commits({ repo }) {
   const { data, error } = useResource(repoApi(repo.name, "/commits"));
   return <section className="panel">
-    <div className="panel-heading"><GitCommitHorizontal size={19} /> Commit history</div>
+    <div className="panel-heading"><GitCommitHorizontal /> Commit history</div>
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading history…</Notice> : !data.length ? <Notice>No commits yet.</Notice> :
       data.map((commit) => <div className="commit-row" key={commit.oid}>
-        <GitCommitHorizontal size={18} /><div><strong>{commit.message.split("\n")[0]}</strong><p>{commit.author} {commit.date ? ` · ${date.format(new Date(commit.date))}` : ""}</p></div><code>{commit.oid.slice(0, 8)}</code><Copy value={commit.oid} label="Copy hash" />
+        <GitCommitHorizontal /><div><strong>{commit.message.split("\n")[0]}</strong><p>{commit.author} {commit.date ? ` · ${date.format(new Date(commit.date))}` : ""}</p></div><code>{commit.oid.slice(0, 8)}</code><Copy value={commit.oid} label="Copy hash" />
       </div>)}
   </section>;
 }
@@ -250,16 +238,23 @@ function Dataset({ repo, initialFile }) {
   const [page, setPage] = useState(1);
   const { data, error } = useResource(repoApi(repo.name, `/dataset${searchUrl({ page, q: query, ...(file ? { file } : {}) })}`));
   const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
+  const types = data?.stats.map(stat => {
+    if (stat.min !== undefined) return "number";
+    if (stat.missing === data.total) return "unknown";
+    const values = data.rows.map(row => row[stat.name]).filter(value => value != null && value !== "");
+    const kinds = new Set(values.map(value => Array.isArray(value) ? "array" : typeof value));
+    return kinds.size > 1 ? "mixed" : kinds.values().next().value || "unknown";
+  });
   return <section className="panel">
     <div className="panel-heading dataset-controls">
       <form onSubmit={(event) => { event.preventDefault(); setFile(input.trim()); setPage(1); }}>
         <label htmlFor="dataset-file">Dataset file</label>
         <input id="dataset-file" placeholder={data?.file || "Default CSV or JSONL"} value={input} onChange={(event) => setInput(event.target.value)} />
-        <button className="button">Open</button>
+        <Button>Open</Button>
       </form>
       <form onSubmit={(event) => { event.preventDefault(); setQuery(new FormData(event.target).get("query")); setPage(1); }}>
         <input aria-label="Search rows" name="query" placeholder="Search rows…" />
-        <button aria-label="Search rows" className="button"><Search size={17} /></button>
+        <Button aria-label="Search rows"><Search /></Button>
       </form>
     </div>
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading the dataset from Archil…</Notice> : <>
@@ -267,13 +262,13 @@ function Dataset({ repo, initialFile }) {
       <details className="stats"><summary>Column statistics</summary>
         <ul>{data.stats.map((stat) => <li key={stat.name}><strong>{stat.name}</strong><span>{number.format(stat.distinct)} distinct · {number.format(stat.missing)} missing{stat.min !== undefined && ` · ${stat.min} to ${stat.max}`}</span></li>)}</ul>
       </details>
-      <div className="table-overflow"><table><thead><tr>{data.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
-        <tbody>{data.rows.map((row, index) => <tr key={index}>{data.columns.map((column) => {
+      <div className="table-overflow"><table><thead><tr>{data.columns.map((column,i) => <th key={column} scope="col" data-type={types[i]}>{column}<span className="block text-xs text-secondary font-mono font-normal">{types[i]}</span></th>)}</tr></thead>
+        <tbody>{data.rows.map((row, index) => <tr key={index}>{data.columns.map((column,i) => {
           const value = Object.hasOwn(row, column) ? row[column] : null;
-          return <td key={column}>{value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)}</td>;
+          return <td key={column} data-type={types[i]}>{value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value)}</td>;
         })}</tr>)}</tbody></table></div>
       {!data.rows.length && <Notice>No rows match your search.</Notice>}
-      <div className="pagination"><span>Page {page} of {number.format(pages)}</span><button className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /> Previous</button><button className="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next <ChevronRight size={17} /></button></div>
+      <div className="pagination"><span>Page {page} of {number.format(pages)}</span><Button disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft /> Previous</Button><Button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next <ChevronRight /></Button></div>
     </>}
   </section>;
 }
@@ -308,27 +303,29 @@ function Space({ repo, toast }) {
   const running = data.status === "running" && data.url;
   const hasSandbox = data.sandboxId || data.reserved;
   return <section className="panel">
-    {error && <Notice error>{error} <button className="button" onClick={() => refresh(n => n + 1)}>Retry status</button></Notice>}
-    <div className="panel-heading space-toolbar">
-      <span className="space-status"><i className={running ? "live" : ""} /> {data.status}</span>
-      {running && <a className="button" href={data.url} target="_blank" rel="noreferrer">Open app <ArrowUpRight size={17} /></a>}
-      {!error && !data.publicDemo && (hasSandbox ? <button className="button" disabled={busy} onClick={() => action(repo.name, "down")}><Square size={16} /> {data.cleanupFailed ? "Retry cleanup" : data.status === "missing" ? "Clear missing Space" : "Stop Space"}</button>
-        : <button className="button primary" disabled={busy} onClick={() => action(repo.name, "up")}><Play size={16} /> Start Space</button>)}
-      {running && data.canDuplicate && <button className="button primary" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork size={18} /> Duplicate this Space</button>}
-      {running && !data.publicDemo && <button className="button" disabled={busy} onClick={async () => {
+    {error && <Notice error>{error} <Button onClick={() => refresh(n => n + 1)}>Retry status</Button></Notice>}
+    {!data.publicDemo || (running && data.canDuplicate) ? <div className="panel-heading space-toolbar">
+      {!error && !data.publicDemo && (hasSandbox ? <Button disabled={busy} onClick={() => action(repo.name, "down")}><Square /> {data.cleanupFailed ? "Retry cleanup" : data.status === "missing" ? "Clear missing Space" : "Stop Space"}</Button>
+        : <Button variant="default" disabled={busy} onClick={() => action(repo.name, "up")}><Play /> Start Space</Button>)}
+      {running && data.canDuplicate && <Button variant="default" disabled={busy} onClick={() => action(repo.name, "duplicate")}><GitFork /> Duplicate this Space</Button>}
+      {running && !data.publicDemo && <Button disabled={busy} onClick={async () => {
         try { setLogs((await request(spaceApi(repo.name, "/logs"))).logs || "No service output yet."); }
         catch (cause) { toast({ message: cause.message, error: true }); }
-      }}><Terminal size={17} /> Logs</button>}
-    </div>
+      }}><Terminal /> Logs</Button>}
+    </div> : null}
     {busy && <Notice>Waiting for Archil…</Notice>}
-    {data.publicDemo && !data.canDuplicate && <Notice>Duplicate runs from the CLI/operator console. Measured 3.1 s to ready on Dec 14, 2026. Mood Meter inherited count 1, then advanced to 2 while the original stayed at 1.</Notice>}
+    {data.publicDemo && !data.canDuplicate && <Notice>Duplicate runs from the CLI/operator console. Measured <code>3,100 ms</code> to ready on Dec 14, 2026. Mood Meter inherited count 1, then advanced to 2 while the original stayed at 1.</Notice>}
     {running && data.canDuplicate && repo.name === "hf-mood-meter" && <Notice>Score once on the original, duplicate, then score only on the copy. Compare the prediction counts below.</Notice>}
     <div className="runtimes">
       {[data, ...(data.duplicates || [])].map((space, i) => <div key={space.name}>
-        <div className="file-row"><strong>{i ? "Copy" : "Original"} · {space.name}</strong>
-          <span>{space.status}{space.readyMs != null && space.status === "running" && ` in ${timing(space.readyMs)}`}</span>
-          {i > 0 && space.url && <a href={space.url} target="_blank" rel="noreferrer">Open</a>}
-          {i > 0 && !data.publicDemo && <button className="button" disabled={busy} onClick={() => action(space.name, "down")}>{space.cleanupFailed ? "Retry cleanup" : space.status === "running" ? "Stop copy" : "Clear copy"}</button>}
+        <div className="runtime-bar">
+          <strong>{i ? "Copy" : "Original"} · {space.name}</strong>
+          <span className="space-status"><i className={space.status === "running" ? "live" : ""} />{space.status}</span>
+          {space.readyMs != null && <code>{i ? "Ready" : "Cold start"} {space.readyMs} ms</code>}
+          {space.url && <Button asChild variant="ghost" className="h-auto min-w-0 shrink px-0 text-primary">
+            <a href={space.url} target="_blank" rel="noreferrer"><span className="truncate">{space.url}</span><ArrowUpRight /></a>
+          </Button>}
+          {i > 0 && !data.publicDemo && <Button disabled={busy} onClick={() => action(space.name, "down")}>{space.cleanupFailed ? "Retry cleanup" : space.status === "running" ? "Stop copy" : "Clear copy"}</Button>}
         </div>
         {space.status === "running" && space.url ? <iframe className="space-frame" src={space.url} title={space.name} sandbox="allow-forms allow-scripts allow-same-origin" /> :
           !i && !data.publicDemo && repo.name === "hf-mood-meter" && repo.backend === "disk" ? <>
@@ -386,18 +383,18 @@ function Comparison({ repo, toast }) {
     {parent?.model?.oid && child?.model && <strong>{parent.model.oid === child.model.oid ? "Matching weight blob IDs" : "Weight blob IDs differ"}</strong>}
     {child && !child.note && (!repo.publicDemo || repo.expiresAt) && <form className="fork-form" onSubmit={add}>
       <input name="note" aria-label="Experiment note" required pattern=".*\S.*" maxLength={500} placeholder="What will you try on this fork?" />
-      <button className="button primary" disabled={busy}>Add experiment note</button>
+      <Button variant="default" disabled={busy}>Add experiment note</Button>
     </form>}
   </section>;
 }
 
 function Copy({ value, label = "Copy" }) {
   const [state, setState] = useState("");
-  return <button className="button" onClick={async () => {
+  return <Button onClick={async () => {
     try { await navigator.clipboard.writeText(value); setState("Copied"); }
     catch { setState("Clipboard unavailable"); }
     setTimeout(() => setState(""), 2000);
-  }}>{state || label}</button>;
+  }}><CopyIcon />{state || label}</Button>;
 }
 
 // Git blob IDs of the verified Signal Mini release, including its tokenizer.
@@ -464,31 +461,34 @@ function RepoPage({ name, toast }) {
     }
   };
   return <main className="wrap detail">
-    <a href={`/?type=${repo.type}`} className="back"><ArrowLeft size={17} /> {groups[repo.type].label}</a>
+    <a href={`/?type=${repo.type}`} className="back"><ArrowLeft /> {groups[repo.type].label}</a>
     <div className="repo-heading">
-      <div><div className="repo-title"><TypeIcon type={repo.type} size={23} /><h1>{repo.title}</h1></div>
-        <div className="repo-sub"><code>{repo.name}</code><Copy value={repo.name} label="Copy ID" />{repo.task && <span className="chip">{repo.task}</span>}
-          {repo.forkedFrom && <a href={repoUrl(repo.forkedFrom)}><GitFork size={15} /> {repo.forkedFrom}</a>}
+      <div><div className="repo-title"><TypeIcon type={repo.type} /><h1>{repo.title}</h1><span className="chip">{groups[repo.type].one}</span></div>
+        <div className="repo-sub"><code>{repo.name}</code><Copy value={repo.name} label="Copy ID" />{repo.task && <span>{repo.task}</span>}
+          {repo.forkedFrom && <a href={repoUrl(repo.forkedFrom)}><GitFork /> {repo.forkedFrom}</a>}
         </div>
         {repo.description && <p>{repo.description}</p>}
       </div>
       <div className="repo-actions">
-        <button className="button" disabled={liked} aria-pressed={liked} onClick={async () => {
+        <Button disabled={liked} aria-pressed={liked} onClick={async () => {
           setLiked(true);
           try {
             setLikes((await post(repoApi(repo.name, "/like"))).likes);
             try { localStorage.setItem(likeKey, "1"); } catch { /* Session only */ }
           } catch (cause) { setLiked(false); toast({ message: cause.message, error: true }); }
-        }}><Heart size={17} fill={liked ? "currentColor" : "none"} /> {liked ? "Liked" : "Like"} {number.format(likes ?? repo.likes)}</button>
-        <button className="button primary" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork size={18} /> Fork</button>
+        }}><Heart fill={liked ? "currentColor" : "none"} /> {liked ? "Liked" : "Like"} {number.format(likes ?? repo.likes)}</Button>
+        <Button variant="default" aria-expanded={forking} onClick={() => setForking(!forking)}><GitFork /> Fork</Button>
       </div>
     </div>
     {Number.isFinite(repo.forkMs) && <Provenance fork={repo} />}
     {repo.type === "model" && repo.forkedFrom && <Comparison repo={repo} toast={toast} />}
     {repo.type === "model" && <UseModel repo={repo} />}
-    {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><button className="button primary" disabled={busy}>{busy ? "Forking…" : "Create fork"}</button></form>}
-    <div className="tabs detail-tabs" aria-label="Repository sections">
-      {Object.entries(tabs).map(([key, label]) => <a key={key} aria-current={tab === key ? "page" : undefined} className={tab === key ? "selected" : ""} href={searchUrl({ tab: key })}>{label}</a>)}
+    {forking && <form className="fork-form" onSubmit={forkAction}><label htmlFor="fork-name">Fork name</label><input id="fork-name" name="name" required pattern="(?=hf-|.{1,45}$)[a-z0-9](?:[a-z0-9\-]{0,46}[a-z0-9])?" title="Up to 48 characters including hf-" defaultValue={`${repo.name.slice(0, 34)}-copy-${crypto.randomUUID().slice(0,8)}`} /><Button variant="default" disabled={busy}>{busy ? "Forking…" : "Create fork"}</Button></form>}
+    <div className="tabs" aria-label="Repository sections">
+      {Object.entries(tabs).map(([key, label]) => <a key={key} aria-current={tab === key ? "page" : undefined} className={tab === key ? "selected" : ""} href={searchUrl({ tab: key })}>
+        <span className="hidden sm:inline">{label}</span>
+        <span className="sm:hidden">{{ dataset: "Viewer", card: "Card", files: "Files" }[key] || label}</span>
+      </a>)}
     </div>
     {tab === "card" && <MarkdownCard repo={repo} />}
     {tab === "files" && <Files repo={repo} />}
@@ -509,8 +509,8 @@ function App() {
     {repo ? <RepoPage name={repo[1]} toast={setToast} /> : <Catalog type={type} query={query} />}
     <footer className="wrap footer"><Brand /><span>Models, datasets, and Spaces on Archil.</span></footer>
     {toast && <aside className={`toast${toast.error ? " toast-error" : ""}`} role={toast.error ? "alert" : "status"}>
-      <div>{toast.message}{toast.href && <a href={toast.href}>{toast.label} <ArrowRight size={16} /></a>}</div>
-      <button aria-label="Dismiss" onClick={() => setToast(null)}><X size={18} /></button>
+      <div>{toast.message}{toast.href && <a href={toast.href}>{toast.label} <ArrowRight /></a>}</div>
+      <Button variant="ghost" aria-label="Dismiss" onClick={() => setToast(null)}><X /></Button>
     </aside>}
   </>;
 }
