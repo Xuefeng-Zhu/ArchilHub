@@ -109,6 +109,14 @@ export async function deploy() {
   await upload(execFileSync("tar", ["czf", "-", "package.json", "package-lock.json", "src", "web/dist", "scripts/app.py"]), "app.tar.gz");
   console.log("Installing dependencies in sandbox");
   await run("rm -rf staging; mkdir staging; tar xzf app.tar.gz -C staging; cd staging; npm ci --omit=dev --ignore-scripts --no-audit --no-fund");
+  await run(`cd staging
+    if ! python3 -m pip --version >/dev/null 2>&1; then
+      curl -fsSL https://bootstrap.pypa.io/get-pip.py -o bootstrap.py
+      python3 bootstrap.py --target pip-tools
+      export PYTHONPATH="$PWD/pip-tools"
+    fi
+    python3 -m pip install --no-deps --only-binary=:all: --target python -r src/requirements.txt
+    PYTHONPATH=python python3 -c 'import numpy, safetensors, tokenizers'`);
   const repos = Object.values(state.repos);
   const paths = [...new Set(repos.map(repo => "/mnt/" + repo.diskId + "/hub.git/objects"))];
   await run(`git init -q --bare catalog.git; printf '%s\\n' ${paths.join(" ")} > catalog.git/objects/info/alternates`);
@@ -157,7 +165,7 @@ export async function deploy() {
     if [ -d app ]; then mv app previous; fi
     mv staging app
     if archil-sandbox services get hub >/dev/null 2>&1; then archil-sandbox services delete hub; fi
-    archil-sandbox services create hub --tcp-port 4500 --dir /srv/hub/app --env ARCHILHUB_PUBLIC=1 --env ARCHILHUB_MAX_SPACES=10 --env AHUB_HOST=0.0.0.0 --env AHUB_DATA_DIR=/srv/hub/data --env AHUB_GIT_DIR=/srv/hub/catalog.git -- node ${key} src/server.js`);
+    archil-sandbox services create hub --tcp-port 4500 --dir /srv/hub/app --env ARCHILHUB_PUBLIC=1 --env ARCHILHUB_MAX_SPACES=10 --env AHUB_PYTHONPATH=/srv/hub/app/python --env AHUB_HOST=0.0.0.0 --env AHUB_DATA_DIR=/srv/hub/data --env AHUB_GIT_DIR=/srv/hub/catalog.git -- node ${key} src/server.js`);
   const hostname = (await sb.listPorts()).find(p => p.port === 4500)?.hostname || await sb.exposePort(4500);
   deployment.url = "https://" + hostname;
   save();

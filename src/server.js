@@ -1,3 +1,4 @@
+import { infer, throttle } from "./compute.js";
 import express from "express";
 import { existsSync } from "node:fs";
 import { posix } from "node:path";
@@ -21,6 +22,7 @@ const admin = process.env.ARCHILHUB_ADMIN_TOKEN;
 const parsePublic = express.json({ limit: "4kb" });
 const parseAdmin = express.json({ limit: "64mb" });
 let exportsActive = 0;
+if (hub.isPublic) app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -29,7 +31,7 @@ app.use("/api", (req, res, next) => {
   req.operator = !exposed || Boolean(admin && supplied.length === expected.length && timingSafeEqual(supplied, expected));
   if (!req.operator) {
     const read = ["GET", "HEAD"].includes(req.method) && !/\/(logs|preview)\/?$/i.test(req.path);
-    const write = hub.isPublic && req.method === "POST" && (/^\/repos\/[^/]+\/(like|fork|upload)$/.test(req.path) ||
+    const write = hub.isPublic && req.method === "POST" && (/^\/repos\/[^/]+\/(like|fork|upload|inference)$/.test(req.path) ||
       (hub.canDuplicate && /^\/spaces\/[^/]+\/duplicate$/.test(req.path)));
     if (!read && !write) return res.status(403).json({ error: "Disabled in the public demo." });
   }
@@ -99,6 +101,9 @@ api.get("/repos/:name/download", route(async ({ params, query, method }, res) =>
 api.get("/repos/:name/dataset", route(async ({ params, query }, res) => {
   const { file, page, limit, q: queryText } = query;
   res.json(await hub.viewDataset(params.name, { file, page, limit, query: queryText }));
+}));
+api.post("/repos/:name/inference", throttle, route(async ({ params, body }, res) => {
+  res.json(await infer(hub.getRepo(params.name), body?.text));
 }));
 api.post("/repos/:name/like", route(async ({ params }, res) => res.json({ likes: await hub.likeRepo(params.name) })));
 api.post("/repos/:name/fork", route(async ({ params, body }, res) => res.status(201).json(await hub.forkRepo(params.name, body?.name))));

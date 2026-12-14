@@ -426,6 +426,43 @@ PYTHON` : "");
   </details>;
 }
 
+function Inference({ repo }) {
+  const [text, setText] = useState("A witty, beautifully acted comedy.");
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    setBusy(true);
+    setError("");
+    try { setResult(await post(repoApi(repo.name, "/inference"), { text })); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel mb-5">
+    <h2 className="panel-heading">Inference API <span className="chip">CPU</span></h2>
+    <div className="p-4 grid gap-5 md:grid-cols-2">
+      <div>
+        <textarea aria-label="Review text" disabled={busy} rows={3} maxLength={1000}
+          className="border rounded-md p-3 w-full" value={text}
+          onChange={e => { setText(e.target.value); setResult(null); }} />
+        <div className="flex items-center gap-3 mt-2">
+          <Button variant="default" disabled={busy || !text.trim()} onClick={run}><Play />{busy ? "Running…" : "Run"}</Button>
+          <span className="text-secondary text-xs">{text.length} / 1,000 characters · 128 tokens max</span>
+        </div>
+      </div>
+      <div aria-live="polite" className="space-y-3">
+        {error ? <Notice error>{error}</Notice> : busy ? "Running sentiment analysis…" : result ? <>
+          {result.results.map(({ label, score }) => <div key={label}>
+            <div className="flex justify-between mb-1 text-xs font-medium"><span>{label}</span>{(score * 100).toFixed(2)}%</div>
+            <div className="bg-muted h-2 rounded-full"><div className="bg-primary h-full rounded-full" style={{ width: score * 100 + "%" }} /></div>
+          </div>)}
+          <p className="text-secondary text-xs">{result.cold ? "Cold start" : "Warm worker"} · {result.ms} ms · {result.revision.slice(0, 7)}</p>
+        </> : <p className="text-secondary">Run a review to see sentiment scores and CPU latency.</p>}
+      </div>
+    </div>
+  </section>;
+}
+
 function RepoPage({ name, toast }) {
   const { data: repo, error } = useResource(repoApi(name));
   const params = new URLSearchParams(location.search);
@@ -490,6 +527,7 @@ function RepoPage({ name, toast }) {
         <span className="sm:hidden">{{ dataset: "Viewer", card: "Card", files: "Files" }[key] || label}</span>
       </a>)}
     </div>
+    {tab === "card" && repo.type === "model" && repo.task === "Text classification" && <Inference repo={repo} />}
     {tab === "card" && <MarkdownCard repo={repo} />}
     {tab === "files" && <Files repo={repo} />}
     {tab === "commits" && <Commits repo={repo} />}
