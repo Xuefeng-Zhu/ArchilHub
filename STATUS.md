@@ -1,5 +1,24 @@
 # Verification record · 2026-12-14
 
+## Feature round · 2026-12-14
+
+Redeployed [the hub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) to the recorded owner-labeled sandbox. The service uses read-only disk mounts without an Archil account key. The only two owned sandboxes observed after training were the web hub and the original Space.
+
+| Public curl check | First deploy | Final deploy |
+| --- | ---: | ---: |
+| Signal Mini cold start and prediction | 1,304 ms | 1,418 ms |
+| Same input on warm worker | 35 ms | 32 ms |
+| Diamonds average price by cut, five groups | 7.6 ms | 3.4 ms |
+| Fine-tuned fork cold start and prediction | 698 ms | 876 ms |
+
+Both runs returned HTTP 200 for all four requests. Signal Mini scored “A witty, beautifully acted comedy.” 99.99% positive. The trained fork scored “Great cast, wasted on a predictable script.” 96.98% negative. SQL returned 21,551 Ideal diamonds at an average price of 3,457.54. SQL timing excludes staging and import. Public lineage included the trained fork and a temporary note.
+
+The operator ran `node bin/ahub.js finetune hf-signal-mini` once. The writable branch took 298 ms, serverless training took 1,585 ms including feature extraction, and commit took 1,759 ms. The disposable exec exited and the branch mount was released. Eight full-batch SGD steps on eight labeled reviews reduced training cross-entropy from 0.52887 to 0.28945. Generalization was not evaluated.
+
+The [child](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-tune-106a2444) at `0e5bdee3f1ef4491a3aae6f7f04e80e176f5a7c7` added a 6,304-byte classifier overlay and replaced its README with a 1,026-byte model card. The parent remained at `6349d997f3134da7a8a6510e556e98c8db0096d2`. Both trees retained the same 267,832,558-byte base model blob.
+
+The production Vite build and all five Node tests passed. Coverage includes SQL file and network restrictions, read-only statements, configuration locking, combined and individual file views, row cap, five-second termination, shared request quota, public training denial and note lineage. Local Chromium smoke tests measured 9,536 ms cold including remote disk reads, 64 ms warm and 6.3 ms for the query. Captured and inspected [inference](docs/features/inference.png), [SQL](docs/features/sql.png) and [lineage](docs/features/lineage.png).
+
 ## Fix round 1 · 2026-12-14
 
 Redeployed [ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) to the recorded sandbox and URL. Four Node tests and the production Vite build passed. Local Chromium showed the three featured repos in order and matching Signal Mini weight IDs with a note only on the fork.

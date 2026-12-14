@@ -12,6 +12,25 @@ The seeds use [DistilBERT SST-2](https://huggingface.co/distilbert/distilbert-ba
 
 Public forks share Git objects on read-only Archil mounts. Each gets a separate writable Git ref on the hub sandbox disk, prefixed with `hf-public-`. The demo accepts 20 forks per rolling hour across all visitors and removes them after two hours. Visitors can like a repo and add one 500-character experiment note to a temporary model fork. Other writes, logs and serverless previews require operator authorization. Mood Meter opens in its existing sandbox. **Live duplication is unavailable** because the Archil tokens API returned HTTP 401 during deployment.
 
+## Inference, SQL and lineage
+
+**[Run Signal Mini](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini)** twice with the same review. On Dec 14 the public CPU worker took **1,304 ms cold and 35 ms warm** for “A witty, beautifully acted comedy.” These are single server-side observations. Cold time includes loading the revision and the first prediction. The server keeps one DistilBERT revision warm and reloads when the Git head changes. The worker uses NumPy with approximate GELU, uncased WordPiece and safetensors. It resolves blobs at the checked revision from read-only Archil mounts and the deployment's Git packs for branch changes. It never imports code from model repos.
+
+**[Query Diamonds](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-diamonds?tab=sql)** with the prefilled price-by-cut query. The public run returned five groups in **7.6 ms** of SQL time, excluding file loading and worker startup. DuckDB combines CSV and JSONL/NDJSON files by column name in `data`. Query individual files as `file_1`, `file_2` and so on. The results include the file mapping. Each request gets a new in-memory database with external access disabled and configuration locked before a single read-only SELECT or WITH statement. Limits are 32 files, 16 MiB total input, 3,000 SQL characters, 1,000 result rows, 4 MiB output and five seconds for the Python process after staging.
+
+Both POST routes share a rolling budget of 30 requests per minute per IP. Public mode assumes one trusted ingress proxy. Each worker accepts one request at a time. Inference accepts 1,000 characters, truncates to 128 tokens and times out after 60 seconds. The public JSON body limit is 4 KiB.
+
+```bash
+curl -sS localhost:4500/api/repos/hf-signal-mini/inference -H 'Content-Type: application/json' -d '{"text":"A witty, beautifully acted comedy."}'
+curl -sS localhost:4500/api/repos/hf-diamonds/sql -H 'Content-Type: application/json' -d '{"sql":"SELECT count(*) FROM data"}'
+```
+
+**[Inspect the lineage](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini?tab=lineage)** to see [the trained fork](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app/repo/hf-signal-mini-tune-106a2444) and experiment notes. Bytes count complete changed blobs, including the old size for deletions. They do not measure physical storage. New forks record the parent commit at fork time. Older entries compare against the current parent.
+
+Run `ahub finetune hf-signal-mini` (or `node bin/ahub.js finetune hf-signal-mini`) in an operator workspace. This creates a durable CoW branch, trains only the output layer in disposable serverless exec on the writable branch, then commits a card and `classifier.safetensors`. The hub applies that overlay automatically. Loading only `model.safetensors` in another runtime gives the original model. Redeploy to publish new permanent forks.
+
+The measured fork took **298 ms**, training including feature extraction **1,585 ms** and commit **1,759 ms**. Timings exclude serverless provisioning and package installation. Eight SGD steps on eight hand-written reviews reduced training cross-entropy from 0.52887 to 0.28945. There was no validation set.
+
 ## Deploy
 
 From the project root, run the following commands with a seeded disk-backed catalog and installed local dependencies.
@@ -31,6 +50,7 @@ Keep the patched root disk SDK intact. The proxy supplies Archil authentication 
 
 ```bash
 source devenv.sh
+python3 -m pip install --no-deps -r src/requirements.txt
 npm --prefix web run build
 node src/server.js
 ```
