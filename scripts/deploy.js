@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { archil, branchPack } from "../src/archil-storage.js";
@@ -78,9 +79,22 @@ export async function deploy() {
   }
   async function upload(data, path) {
     const encoded = data.toString("base64");
-    for (let i = 0; i < encoded.length; i += 96000) {
-      await run(`printf %s "$DATA" | base64 -d ${i ? ">>" : ">"} ${path}`, { DATA: encoded.slice(i, i + 96000) });
+    const chunkSize = 32000;
+    for (let i = 0; i < encoded.length; i += chunkSize) {
+      // Overwrite each range on retry, even if the previous acknowledgement was lost.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await run(`printf %s "$DATA" | base64 -d | dd of=${path}.part bs=1 seek=${i * 3 / 4} status=none`,
+            { DATA: encoded.slice(i, i + chunkSize) });
+          break;
+        } catch (error) {
+          if (attempt === 3) throw error;
+          console.warn("Retrying upload chunk", i / chunkSize);
+        }
+      }
     }
+    const digest = createHash("sha256").update(data).digest("hex");
+    await run(`echo "${digest}  ${path}.part" | sha256sum --check --status; mv ${path}.part ${path}`);
   }
   // Install only a hub-specific admin secret. Public sandboxes need no account key.
   if (process.env.ARCHILHUB_ADMIN_TOKEN) {
