@@ -1,6 +1,6 @@
 # Verification record · 2026-12-14
 
-## Public deployment · 2026-12-14
+## Historical public deployment · 2026-12-14
 
 [ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) runs on the owner-labeled `archilhub-web` sandbox. Verified the 86,400-second idle limit, four read-only mounts and a fresh sandbox install of disk 1.20.0. A second deploy preserved the URL and the test fork. After a cold stop/start the supervised service returned HTTP 200 at the same URL.
 
@@ -16,7 +16,7 @@
 | hf-signal-mini | hf-signal-mini-bench-1797273593672 | 267,832,558 | 239 ms |
 | hf-weights-2g | hf-weights-2g-bench-1797273594987 | 2,147,483,648 | 238 ms |
 
-* The paired run in aws-us-east-1 checked file sizes and Git blob IDs after timing. The random file was generated and committed inside serverless exec. A separate serverless check rehashed all 2 GiB on the mounted fork and matched the Git blob ID. No 2 GiB upload or download passed through the proxy.
+* The paired run in aws-us-east-1 checked file sizes and Git blob IDs after timing. The random file was generated and committed inside serverless exec. The separately reported full rehash has no saved digest or reproduction command. The repeatable benchmark checks tree metadata only. No 2 GiB upload or download passed through the proxy.
 * The SDK omits branch selection from serverless mount specs. A raw exec request with a nonexistent branch still listed root files. The default image supplied the CLI for explicit branch mounts and checkpoint creation. An initial mount probe left the branch hf-signal-cow on the Signal Mini disk. Archil does not support individual branch deletion.
 * A separate Signal Mini fork took 261 ms. Its signed download matched the upstream SHA-256 for all 267,832,558 bytes. The original head and tree stayed unchanged. Forking that fork took 625 ms including mounting the source branch. Writing different contents at the same path on parent and child produced distinct signed downloads. Repeated verification passed.
 * Migrated hf-signal-lab and hf-signal-1797273031 with their original heads intact. Repeating migration skipped both. The experiment note remained readable.
@@ -29,7 +29,7 @@ After sourcing the environment and seeding the hub in disk mode, run the server 
 
 ```bash
 source devenv.sh
-node --test test/spaces.test.js
+node --test test/*.js
 node scripts/benchmark.js
 NO_PROXY=127.0.0.1 node scripts/verify.js
 ```
@@ -38,9 +38,9 @@ The benchmark retains two new branches per run. Verification reuses hf-signal-br
 
 ## Remaining live checks
 
-Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs-archil/hub-probe.md). Hosted Git remains unverified.
+Hosted Git requires a workspace gateway, as recorded in the [initial probe](docs/hub-probe.md). Hosted Git remains unverified.
 
-## Live Mood Meter fork · 2026-12-14
+## Historical Mood Meter fork · 2026-12-14
 
 The disk-backed app at commit 5eb94afbfe served HTTPS 4,646 ms after create. “great amazing” scored Positive +2 and brought the in-memory prediction count to 1. A running sandbox fork took 2,701 ms to reach running and 3,078 ms from fork call to public HTTP 200. Its separate URL initially showed 1. “bad awful” scored Negative −2 on the copy and advanced it to 2 while the original stayed at 1. Only explicit text submissions increment the counter.
 
@@ -48,4 +48,4 @@ Chromium showed Running, the live Mood Meter iframe and Prediction 1 in Logs. A 
 
 The full verification script passed, including the serverless preview and a 2,999 ms duplicate with counters 2 and 3. The Space portion of the demo reused the original and removed its 2,472 ms copy. A separate server with isolated local state and the same owner tested POST up (201), the public Mood Meter page and POST down (200) without interrupting the demo. All temporary sandboxes were removed.
 
-[Original Mood Meter](https://8080-agrhlz4vzf3uffxvw263qfeiqi.prod-aws-us-east-1-green.archil.app) was serving at handoff. The URL is temporary. After expiry, clear the old record with `ahub space down mood-meter` and launch again with `ahub space up mood-meter`.
+[Original Mood Meter](https://8080-agrhlz4vzf3uffxvw263qfeiqi.prod-aws-us-east-1-green.archil.app) was serving at handoff. The URL is temporary. After expiry, clear the old record with `node bin/ahub.js space down mood-meter` and launch again with `node bin/ahub.js space up mood-meter`.
