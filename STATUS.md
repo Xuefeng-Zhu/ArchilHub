@@ -1,5 +1,13 @@
 # Verification record · 2026-12-14
 
+## Fix round 1 · 2026-12-14
+
+Redeployed [ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) to the recorded sandbox and URL. Four Node tests and the production Vite build passed. Local Chromium showed the three featured repos in order and matching Signal Mini weight IDs with a note only on the fork.
+
+Local and public checks returned 21,551 Ideal matches across the first two page requests and a HEAD size of 267,832,558 bytes. Public curl checks created a temporary fork, committed one experiment note, verified the parent tree and matching files, checked history and liked the fork. Repeating the note returned 409. Unauthenticated general uploads, repo creation, logs, preview and Space start, stop and duplicate returned 403. An isolated local public server accepted a valid admin credential through to request validation.
+
+Mood Meter reported running. Public duplication remains disabled. The 3.1 s display uses the earlier measured run below. Space lifecycle and failure recovery were tested with simulated sandboxes in this round.
+
 ## Historical public deployment · 2026-12-14
 
 [ArchilHub](https://4500-agrhl67uo57jjlfwnw3x5d73hi.prod-aws-us-east-1-green.archil.app) runs on the owner-labeled `archilhub-web` sandbox. Verified the 86,400-second idle limit, four read-only mounts and a fresh sandbox install of disk 1.20.0. A second deploy preserved the URL and the test fork. After a cold stop/start the supervised service returned HTTP 200 at the same URL.
